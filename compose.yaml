@@ -1,0 +1,37 @@
+services:
+  mdnote:
+    image: ${MDNOTE_IMAGE:-mdnote:0.2.0}
+    pull_policy: never
+    platform: linux/amd64
+    init: true
+    user: "${MDNOTE_UID:-10001}:${MDNOTE_GID:-10001}"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${MDNOTE_BIND_IP:-127.0.0.1}:${MDNOTE_PORT:-8780}:4000"
+    environment:
+      SECRET_KEY_BASE: "${SECRET_KEY_BASE:?Set SECRET_KEY_BASE in .env}"
+      MDNOTE_PUBLIC_URL: "${MDNOTE_PUBLIC_URL:-http://localhost:8780}"
+      PHX_SERVER: "true"
+      PORT: "4000"
+      DATA_DIR: /app/data
+      DATABASE_PATH: /app/data/mdnote.db
+    volumes:
+      - type: bind
+        source: "${MDNOTE_DATA_DIR:-./data}"
+        target: /app/data
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --max-time, "3", "http://127.0.0.1:4000/healthz"]
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 3

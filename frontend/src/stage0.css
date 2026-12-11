@@ -1,0 +1,50 @@
+html {
+  color: #202927;
+  background: #f8faf9;
+  font-family: system-ui, "Microsoft YaHei", sans-serif;
+}
+
+.stage {
+  max-width: 1024px;
+  margin: auto;
+  padding: 16px 24px 36px;
+}
+
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.125rem; }
+
+nav, .snapshot-actions, form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+nav { margin: 0 0 14px; }
+nav a { color: #245b50; }
+nav a[aria-current="page"] { font-weight: 700; }
+
+.snapshot, .search { margin-top: 18px; }
+
+button, input, textarea { font: inherit; }
+
+.snapshot button, .search button {
+  padding: 4px 10px;
+  border: 1px solid #aab8b4;
+  border-radius: 3px;
+  background: #fff;
+  color: inherit;
+}
+
+button:disabled { opacity: 0.55; }
+
+.snapshot textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  border: 1px solid #aab8b4;
+  padding: 8px;
+  font-family: ui-monospace, monospace;
+}
+
+[role="alert"] { color: #982727; }

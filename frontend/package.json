@@ -1,0 +1,26 @@
+{
+  "name": "mdnote-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "dev": "node scripts/prepare-vditor-assets.mjs && vite",
+    "build": "node scripts/prepare-vditor-assets.mjs && vue-tsc --noEmit && vite build",
+    "test:e2e": "node scripts/test-e2e.mjs"
+  },
+  "dependencies": {
+    "vditor": "4.0.1",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "24.19.5",
+    "@vitejs/plugin-vue": "6.1.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.2",
+    "vue-tsc": "3.4.1"
+  }
+}

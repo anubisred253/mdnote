@@ -1,0 +1,14 @@
+/_build/
+/deps/
+/data/
+/tmp/
+/dist/
+/priv/static/
+/frontend/node_modules/
+/frontend/public/vditor/
+/frontend/playwright-report/
+/frontend/test-results/
+.env
+.mdnote-maintenance.lock
+*.ez
+erl_crash.dump
