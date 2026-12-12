@@ -2,11 +2,14 @@
 set -eu
 umask 077
 
-[ "$#" = 3 ] || { echo 'Usage: sh mdnote-setup.sh install|upgrade PROJECT VERSION' >&2; exit 1; }
+release_version=''
+[ "$#" -ge 2 ] && [ "$#" -le 3 ] ||
+  { echo 'Usage: sh mdnote-setup.sh install|upgrade PROJECT [VERSION]' >&2; exit 1; }
 action=$1
 project=$2
-version=$3
-printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || exit 1
+version=${3:-$release_version}
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+  { echo 'No release version was supplied. Use a release installer or specify a version.' >&2; exit 1; }
 release=${MDNOTE_RELEASE_BASE:-https://github.com/anubisred253/mdnote/releases/download}/v$version
 repository=${MDNOTE_IMAGE_REPOSITORY:-ghcr.io/anubisred253/mdnote}
 kit="mdnote-$version-deploy.tar.gz"

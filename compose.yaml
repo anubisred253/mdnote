@@ -1,8 +1,7 @@
 services:
   mdnote:
-    image: ${MDNOTE_IMAGE:-mdnote:0.2.3}
+    image: ${MDNOTE_IMAGE:-mdnote:0.2.4}
     pull_policy: never
-    platform: linux/amd64
     init: true
     user: "${MDNOTE_UID:-10001}:${MDNOTE_GID:-10001}"
     restart: unless-stopped

@@ -6,8 +6,9 @@ set -eu
 image=$1
 archive=$2
 umask 077
-[ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64 ] ||
-  die 'Expected a local linux/amd64 image'
+platform=$(image_platform "$image")
+case "$platform" in linux/amd64|linux/arm64) ;; *) die 'Expected a Linux amd64 or arm64 image' ;; esac
+check_archive_platform "$archive" "$platform"
 [ ! -e "$archive" ] && [ ! -e "$archive.sha256" ] || die 'Archive or checksum already exists'
 temp=$(mktemp -d "$(dirname -- "$archive")/.mdnote-export.XXXXXX")
 trap 'rm -f -- "$temp/image.tar"; rmdir -- "$temp"' EXIT

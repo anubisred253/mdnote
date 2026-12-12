@@ -6,14 +6,16 @@ set -eu
 lock_project
 image=$(compose config --images)
 [ -n "$image" ] || die 'No image configured for MDNote'
+platform=$(docker_platform)
 
 if [ "$#" = 1 ]; then
+  check_archive_platform "$1" "$platform"
   expected=$(cat -- "$1.sha256")
   actual=$(sha256sum < "$1")
   [ "${actual%% *}" = "$expected" ] || die 'Image archive checksum mismatch'
   docker image load --input "$1"
 fi
 
-[ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64 ] ||
-  die 'The configured linux/amd64 image must be imported first'
+[ "$(image_platform "$image")" = "$platform" ] ||
+  die "The configured $platform image must be imported first"
 compose up -d --pull never --wait --wait-timeout 120

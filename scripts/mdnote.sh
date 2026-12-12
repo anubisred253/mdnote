@@ -6,7 +6,7 @@ bundle=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 . "$bundle/scripts/ops-common.sh"
 
 [ "$#" -ge 3 ] && [ "$#" -le 4 ] ||
-  die 'Usage: sh scripts/mdnote.sh install|upgrade PROJECT IMAGE:VERSION [OFFLINE.tar]'
+  die 'Usage: sh scripts/mdnote.sh install|upgrade PROJECT IMAGE:VERSION [OFFLINE.tar|ARCHIVE_DIRECTORY]'
 action=$1
 project=$2
 target=$3
@@ -22,9 +22,15 @@ printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
 if [ -n "$archive" ]; then
   archive=$(realpath -- "$archive")
 fi
+platform=$(docker_platform)
+if [ -d "$archive" ]; then
+  archive="$archive/mdnote-$version-linux-${platform#linux/}.tar"
+fi
 
 prepare_image() {
   if [ -n "$archive" ]; then
+    check_archive_platform "$archive" "$platform"
+    [ -f "$archive" ] && [ -f "$archive.sha256" ] || die "Missing archive or checksum: $archive"
     expected=$(cat -- "$archive.sha256")
     actual=$(sha256sum < "$archive")
     [ "${actual%% *}" = "$expected" ] || die 'Image archive checksum mismatch'
@@ -33,10 +39,10 @@ prepare_image() {
     printf '%s\n' "$loaded" | grep -Fx "Loaded image: $target" >/dev/null ||
       die 'The archive did not load the requested image tag'
   else
-    docker image pull --platform linux/amd64 "$target"
+    docker image pull --platform "$platform" "$target"
   fi
-  [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$target")" = linux/amd64 ] ||
-    die 'The image must be linux/amd64'
+  [ "$(image_platform "$target")" = "$platform" ] ||
+    die "The image must match the Docker server platform ($platform)"
 }
 
 install_project() {
@@ -87,6 +93,9 @@ upgrade_project() {
   lock_project
   current=$(compose config --images)
   if [ "$current" = "$target" ]; then
+    if [ "$(image_platform "$target" 2>/dev/null)" != "$platform" ]; then
+      prepare_image
+    fi
     compose up -d --pull never --wait --wait-timeout 120
     printf 'MDNote %s is already selected\n' "$version"
     return
