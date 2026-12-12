@@ -77,7 +77,7 @@ jobs:
           container=$(docker run -d -p 127.0.0.1::4000 -e "SECRET_KEY_BASE=$(openssl rand -hex 32)" "$candidate")
           trap 'docker rm -f "$container" >/dev/null' EXIT
           address=$(docker port "$container" 4000/tcp)
-          if ! curl -fsS --max-time 5 --retry 20 --retry-delay 1 --retry-connrefused "http://$address/healthz"; then
+          if ! curl -fsS --max-time 5 --retry 20 --retry-delay 1 --retry-all-errors "http://$address/healthz"; then
             docker logs "$container"
             exit 1
           fi
