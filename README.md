@@ -99,9 +99,9 @@ flowchart LR
 
 ## 源码与许可证
 
-MDNote 的源码和官方发布包在 GitHub 公开提供，用户可以下载安装并自行托管。项目目前**尚未采用开源许可证**。源码公开供查看，项目也尚未通过开源许可证授予修改、再分发或商用的权限。第三方组件沿用各自的许可证。 [GitHub 关于仓库许可的说明](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository)
+MDNote 采用 [MIT 许可证](LICENSE)。你可以自由下载安装、使用和修改 MDNote，也可以发布原版或修改后的版本，包括用于商业用途。分发时须保留原版权声明和 MIT 许可证文本。第三方组件遵循各自的许可证。
 
-原仓库由项目维护者管理。当前关闭了外部拉取请求、Issues 和 Discussions。
+官方仓库由项目维护者管理，目前关闭了 Pull Requests、Issues 和 Discussions。（尽量不要来烦我~~😎😎😎）
 
 ### 开发与发布
 
