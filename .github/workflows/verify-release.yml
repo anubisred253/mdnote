@@ -1,0 +1,41 @@
+name: Verify public MDNote installation
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  install:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      MDNOTE_USERNAME: release-test
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Install the public release and sign in
+        run: |
+          umask 077
+          work=$(mktemp -d)
+          project="$work/mdnote"
+          trap 'if [ -f "$project/.env" ]; then sudo docker compose --project-directory "$project" down; fi' EXIT
+          cd "$work"
+          openssl rand -hex 24 > password
+          curl -fsSL --retry 3 --retry-all-errors \
+            "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/mdnote-setup.sh" -o mdnote-setup.sh
+          sudo env MDNOTE_USERNAME="$MDNOTE_USERNAME" MDNOTE_PASSWORD_FILE="$work/password" \
+            sh mdnote-setup.sh install "$project"
+          image=$(sudo docker compose --project-directory "$project" config --images)
+          test "$(sudo docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "$PLATFORM"
+          url=http://127.0.0.1:8780
+          curl -fsS "$url/healthz" | jq -e '.status == "ok"'
+          csrf=$(curl -fsS -c cookies "$url/api/session" | jq -er '.csrf_token')
+          jq -nc --arg username "$MDNOTE_USERNAME" --arg password "$(cat password)" \
+            '{username:$username,password:$password}' |
+            curl -fsS -b cookies -H "x-csrf-token: $csrf" -H 'content-type: application/json' \
+              --data-binary @- "$url/api/session" | jq -e --arg username "$MDNOTE_USERNAME" '.user.username == $username'
