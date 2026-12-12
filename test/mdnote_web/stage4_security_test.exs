@@ -71,12 +71,16 @@ defmodule MDNoteWeb.Stage4SecurityTest do
     assert %{"error" => "authentication_required"} =
              client |> post("/api/import") |> json_response(401)
 
+    assert %{"error" => "authentication_required"} =
+             client |> delete("/api/trash") |> json_response(401)
+
     {session, token} = sign_in(client)
     id = Ecto.UUID.generate()
 
     for {verb, path} <- [
           {:post, "/api/import"},
           {:post, "/api/trash/#{id}/restore"},
+          {:delete, "/api/trash"},
           {:delete, "/api/trash/#{id}"},
           {:put, "/api/notes/#{id}/favorite"}
         ] do

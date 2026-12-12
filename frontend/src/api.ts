@@ -12,7 +12,7 @@ type NotesScope = { kind: 'all' | 'recent' | 'favorites' } | { kind: 'notebook';
 export type Scope = NotesScope | { kind: 'trash' }
 export type Sort = 'updated_at' | 'created_at' | 'title'
 type Body = Record<string, string | number | boolean | null>
-type Session = { user: User | null; csrf_token: string }
+type Session = { user: User | null; csrf_token: string; version: string }
 export interface TrashEntry {
   id: string; kind: 'note' | 'notebook'; name: string; original_path: string
   parent_id: string | null; notes_count: number; trashed_at: string
@@ -76,7 +76,7 @@ async function request<T>(path: string, method = 'GET', body?: Body | FormData |
 async function session(method: 'GET' | 'POST', body?: Body) {
   const result = await request<Session>('/session', method, body)
   csrfToken = result.csrf_token
-  return result.user
+  return result
 }
 
 const bookPath = (id: string) => '/notebooks/' + encodeURIComponent(id)
@@ -124,6 +124,7 @@ export const api = {
   restoreTrash: (id: string, name: string, parent_id: string | null) =>
     request<void>('/trash/' + encodeURIComponent(id) + '/restore', 'POST', { name, parent_id }),
   purgeTrash: (id: string) => request<void>('/trash/' + encodeURIComponent(id), 'DELETE'),
+  emptyTrash: () => request<void>('/trash', 'DELETE', undefined, { timeoutMs: 120_000 }),
   async importMarkdown(files: File[], paths: string[], name: string, parent: string) {
     const form = new FormData()
     form.set('name', name)

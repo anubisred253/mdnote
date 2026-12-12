@@ -264,55 +264,79 @@ defmodule MDNote.Library.Trash do
       )
 
   def purge(root, id) do
-    with {:ok, entry} <- Library.fetch(Entry, id),
-         :ok <- verify(root, Paths.trash(entry.id), entry.fingerprint) do
-      files =
-        for note <- entry.manifest["notes"],
-            do: {note["relative_path"], Paths.file_fingerprint(note["content_hash"])}
+    with {:ok, entry} <- Library.fetch(Entry, id), do: purge_entries(root, [entry])
+  end
 
-      dirs =
-        for book <- Enum.reverse(entry.manifest["notebooks"]),
-            do: {book["relative_path"], Paths.empty_directory_fingerprint()}
+  def empty(root), do: purge_entries(root, Repo.all(Entry))
 
-      removals =
-        for {path, fingerprint} <- files ++ dirs do
-          source = relocated(path, entry.original_path, Paths.trash(entry.id))
+  defp purge_entries(_root, []), do: :ok
 
-          Journal.transfer(
-            "park",
-            source,
-            Paths.quarantine(Ecto.UUID.generate()),
-            fingerprint,
-            fingerprint
-          )
+  defp purge_entries(root, entries) do
+    plans =
+      Enum.reduce_while(entries, {:ok, []}, fn entry, {:ok, plans} ->
+        case verify(root, Paths.trash(entry.id), entry.fingerprint) do
+          :ok -> {:cont, {:ok, [purge_plan(entry) | plans]}}
+          error -> {:halt, error}
         end
+      end)
 
-      assets =
-        for note <- entry.manifest["notes"],
-            is_binary(note["key_envelope"]),
-            asset <- ProtectedNotes.owned_assets(note["id"]),
-            do: asset
+    with {:ok, plans} <- plans do
+      {transfers, mutations} = Enum.unzip(plans)
 
-      asset_steps =
-        for asset <- assets do
-          fingerprint = Paths.file_fingerprint(asset.content_hash)
-
-          Journal.transfer(
-            "park",
-            asset.relative_path,
-            Paths.quarantine(Ecto.UUID.generate()),
-            fingerprint,
-            fingerprint
-          )
-        end
-
-      mutations =
-        for asset <- assets, do: Journal.mutation("delete", "attachment", asset.id)
-
-      Journal.run(root, Ecto.UUID.generate(), Journal.steps(removals ++ asset_steps), [
-        Journal.mutation("delete", "trash", entry.id) | mutations
-      ])
+      Journal.run(
+        root,
+        Ecto.UUID.generate(),
+        Journal.steps(Enum.concat(transfers)),
+        Enum.concat(mutations)
+      )
     end
+  end
+
+  defp purge_plan(entry) do
+    files =
+      for note <- entry.manifest["notes"],
+          do: {note["relative_path"], Paths.file_fingerprint(note["content_hash"])}
+
+    dirs =
+      for book <- Enum.reverse(entry.manifest["notebooks"]),
+          do: {book["relative_path"], Paths.empty_directory_fingerprint()}
+
+    removals =
+      for {path, fingerprint} <- files ++ dirs do
+        source = relocated(path, entry.original_path, Paths.trash(entry.id))
+
+        Journal.transfer(
+          "park",
+          source,
+          Paths.quarantine(Ecto.UUID.generate()),
+          fingerprint,
+          fingerprint
+        )
+      end
+
+    assets =
+      for note <- entry.manifest["notes"],
+          is_binary(note["key_envelope"]),
+          asset <- ProtectedNotes.owned_assets(note["id"]),
+          do: asset
+
+    asset_steps =
+      for asset <- assets do
+        fingerprint = Paths.file_fingerprint(asset.content_hash)
+
+        Journal.transfer(
+          "park",
+          asset.relative_path,
+          Paths.quarantine(Ecto.UUID.generate()),
+          fingerprint,
+          fingerprint
+        )
+      end
+
+    mutations =
+      for asset <- assets, do: Journal.mutation("delete", "attachment", asset.id)
+
+    {removals ++ asset_steps, [Journal.mutation("delete", "trash", entry.id) | mutations]}
   end
 
   defp relocated(path, source, target), do: String.replace_prefix(path, source, target)

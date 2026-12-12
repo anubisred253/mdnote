@@ -6,6 +6,7 @@ import Workspace from './Workspace.vue'
 import './style.css'
 
 const user = ref<User | null>(null)
+const version = ref('')
 const loading = ref(true)
 const sessionError = ref('')
 const reauth = ref(false)
@@ -18,7 +19,9 @@ async function start() {
   loading.value = true
   sessionError.value = ''
   try {
-    user.value = await api.session()
+    const session = await api.session()
+    user.value = session.user
+    version.value = session.version
     route(user.value ? '/' : '/login')
   } catch (error) {
     sessionError.value = errorMessage(error)
@@ -27,8 +30,9 @@ async function start() {
   }
 }
 
-function signedIn(account: User) {
+function signedIn(account: User, appVersion: string) {
   user.value = account
+  version.value = appVersion
   reauth.value = false
   route('/')
 }
@@ -53,7 +57,7 @@ onMounted(start)
   </main>
   <template v-else>
     <LoginPanel v-if="!user" @signed-in="signedIn" />
-    <Workspace v-else :user="user" :inert="reauth" @signed-out="signedOut" @session-expired="reauth = true" />
+    <Workspace v-else :user="user" :version="version" :inert="reauth" @signed-out="signedOut" @session-expired="reauth = true" />
     <LoginPanel v-if="reauth" overlay @signed-in="signedIn" />
   </template>
 </template>

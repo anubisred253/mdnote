@@ -72,6 +72,47 @@ test('favorites, restores notes and whole notebooks, and confirms permanent dele
   expect((await page.request.get('/api/notes/' + original.id)).status()).toBe(404)
 })
 
+test('cancels and confirms emptying the trash and shows repository and server version in the sidebar', async ({ page }) => {
+  await signIn(page)
+  const { csrf_token, version } = await (await page.request.get('/api/session')).json()
+  expect(version).toMatch(/^\d+\.\d+\.\d+/)
+  const sidebar = page.getByRole('complementary', { name: '笔记本' })
+  const github = sidebar.getByRole('link', { name: 'GitHub' })
+  await expect(github).toHaveAttribute('href', 'https://github.com/anubisred253/mdnote')
+  await expect(github.locator('svg')).toBeVisible()
+  await expect(sidebar.getByText('v' + version, { exact: true })).toBeVisible()
+
+  const headers = { 'X-CSRF-Token': csrf_token }
+  const makeBook = async (name: string) => {
+    const response = await page.request.post('/api/notebooks', { headers, data: { name } })
+    expect(response.status()).toBe(201)
+    return (await response.json()).notebook.id as string
+  }
+  const keep = await makeBook('保留的目录')
+  const removed = await makeBook('待清空目录')
+  const create = await page.request.post('/api/notes', {
+    headers, data: { notebook_id: keep, title: '待清空的笔记', content: '测试内容' },
+  })
+  expect(create.status()).toBe(201)
+  const { note } = await create.json()
+  expect((await page.request.delete('/api/notes/' + note.id, { headers })).status()).toBe(204)
+  expect((await page.request.delete('/api/notebooks/' + removed, { headers })).status()).toBe(204)
+
+  await page.reload()
+  await page.getByRole('button', { name: '回收站', exact: true }).click()
+  const emptyTrash = page.getByRole('button', { name: '清空回收站' })
+  await emptyTrash.click()
+  await expect(page.getByRole('dialog')).toContainText('此操作无法撤销')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByRole('button', { name: '恢复 待清空目录' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '恢复 待清空的笔记' })).toBeVisible()
+  await emptyTrash.click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByText('回收站是空的。')).toBeVisible()
+  await expect(emptyTrash).toBeDisabled()
+  await expect(sidebar.getByRole('button', { name: '保留的目录', exact: true })).toBeVisible()
+})
+
 test('imports a directory with a referenced image and downloads ZIP and plain Markdown', async ({ page }, testInfo) => {
   const directory = testInfo.outputPath('Markdown测试目录')
   await mkdir(join(directory, '章节'), { recursive: true })
@@ -140,4 +181,47 @@ test('applies local editor appearance without losing changes and restores prefer
   await page.getByRole('button', { name: '完成', exact: true }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   await expect(editor).toHaveCSS('font-size', '15px')
+})
+
+test('fills the editor or centers a readable Chinese column on wide and narrow screens', async ({ page }) => {
+  await page.setViewportSize({ width: 1800, height: 950 })
+  await signIn(page)
+  const paragraph = '这是用于检查中文正文换行和阅读宽度的长段落。'.repeat(8)
+  await makeNote(page, '正文宽度测试', '中文正文宽度', paragraph)
+  const editor = page.locator('.note-editor .vditor-ir > .vditor-reset')
+  await expect(editor).toContainText(paragraph)
+  const layout = () => editor.evaluate(element => {
+    const editorStyle = getComputedStyle(element)
+    const rect = element.getBoundingClientRect()
+    const parent = element.parentElement!
+    const range = document.createRange()
+    range.selectNodeContents(element.querySelector('p')!)
+    return {
+      width: rect.width,
+      pane: parent.clientWidth,
+      textWidth: element.clientWidth - parseFloat(editorStyle.paddingLeft) - parseFloat(editorStyle.paddingRight),
+      centerOffset: Math.abs(rect.left - parent.getBoundingClientRect().left - (parent.clientWidth - rect.width) / 2),
+      lines: new Set(Array.from(range.getClientRects(), line => line.top)).size,
+    }
+  })
+  const full = await layout()
+  expect(full.textWidth).toBeGreaterThan(full.pane - 80)
+
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('combobox', { name: '正文宽度' }).selectOption('reading')
+  await page.getByRole('button', { name: '完成', exact: true }).click()
+  const reading = await layout()
+  expect(reading.width).toBeCloseTo(760, 0)
+  expect(reading.centerOffset).toBeLessThan(2)
+  expect(reading.textWidth).toBeGreaterThan(680)
+  expect(reading.lines).toBeGreaterThan(1)
+  expect(reading.lines).toBeLessThan(10)
+
+  await page.setViewportSize({ width: 390, height: 800 })
+  await expect(editor).toBeVisible()
+  const narrow = await layout()
+  expect(narrow.width).toBeCloseTo(narrow.pane, 0)
+  expect(narrow.textWidth).toBeGreaterThan(300)
+  expect(narrow.lines).toBeGreaterThan(reading.lines)
+  expect(narrow.lines).toBeLessThan(20)
 })

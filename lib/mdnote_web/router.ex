@@ -76,6 +76,7 @@ defmodule MDNoteWeb.Router do
     get "/search", LibraryController, :search
     post "/search/rebuild", LibraryController, :rebuild_search
     get "/trash", LibraryController, :trash
+    delete "/trash", LibraryController, :empty_trash
     post "/trash/:id/restore", LibraryController, :restore_trash
     delete "/trash/:id", LibraryController, :purge_trash
     get "/export", LibraryController, :export_markdown

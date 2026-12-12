@@ -10,7 +10,7 @@ import NotebookTree from './NotebookTree.vue'
 import SettingsDialog from './SettingsDialog.vue'
 import { useNoteSearch } from './useNoteSearch'
 
-defineProps<{ user: User }>()
+defineProps<{ user: User; version: string }>()
 const emit = defineEmits<{ signedOut: []; sessionExpired: [] }>()
 const {
   input: searchInput, query: searchQuery, results: searchResults, hasMore: searchHasMore,
@@ -740,6 +740,18 @@ function purgeItem(item: TrashEntry) {
   })
 }
 
+function emptyTrash() {
+  begin({
+    title: '清空回收站',
+    warning: '彻底删除回收站里的所有笔记本和笔记。此操作无法撤销。',
+    async run() {
+      await api.emptyTrash()
+      await loadView({ kind: 'trash' })
+      notice.value = '回收站已清空。'
+    },
+  })
+}
+
 function importFiles(files: File[], paths: string[], name: string, parent: string) {
   importOpen.value = false
   transition(async () => {
@@ -948,6 +960,15 @@ function keyboardResize(event: KeyboardEvent, column: number) {
           <button class="button quiet" type="button" @click="importOpen = true">导入 Markdown</button>
           <button class="button quiet" type="button" @click="download()">导出笔记库</button>
         </div>
+        <footer class="sidebar-footer">
+          <a href="https://github.com/anubisred253/mdnote" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor">
+              <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" />
+            </svg>
+            GitHub
+          </a>
+          <span>v{{ version }}</span>
+        </footer>
       </aside>
 
       <div class="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整笔记本栏宽"
@@ -962,7 +983,10 @@ function keyboardResize(event: KeyboardEvent, column: number) {
           <div v-if="searchQuery" class="search-summary" aria-live="polite">
             <span>{{ searching ? '正在检索…' : '“' + searchQuery + '” · ' + searchResults.length + (searchHasMore ? '+' : '') + ' 篇' }}</span>
           </div>
-          <div v-else-if="showTrash" class="list-settings"><span>{{ trashItems.length }} 项</span></div>
+          <div v-else-if="showTrash" class="list-settings">
+            <span>{{ trashItems.length }} 项</span>
+            <button type="button" class="button danger" :disabled="!trashItems.length" @click="emptyTrash">清空回收站</button>
+          </div>
           <div v-else class="list-settings">
             <span>{{ notes.length }} 篇笔记</span>
             <select aria-label="笔记排序" :value="sort" @change="changeSort">

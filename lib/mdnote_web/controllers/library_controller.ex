@@ -14,6 +14,7 @@ defmodule MDNoteWeb.LibraryController do
     do: result(conn, Library.restore_trash(id, conn.body_params), nil)
 
   def purge_trash(conn, %{"id" => id}), do: result(conn, Library.purge_trash(id), nil)
+  def empty_trash(conn, _params), do: result(conn, Library.empty_trash(), nil)
 
   def import_markdown(conn, _params),
     do: result(conn, Library.import_markdown(conn.body_params), :imported, 201)

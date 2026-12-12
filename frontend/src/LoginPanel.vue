@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { api, errorMessage, type User } from './api'
 
 const props = defineProps<{ overlay?: boolean }>()
-const emit = defineEmits<{ signedIn: [user: User] }>()
+const emit = defineEmits<{ signedIn: [user: User, version: string] }>()
 const username = ref('')
 const password = ref('')
 const usernameInput = ref<HTMLInputElement>()
@@ -16,8 +16,8 @@ async function signIn() {
   failure.value = ''
   try {
     if (props.overlay) await api.session()
-    const user = await api.login(username.value.trim(), password.value)
-    if (user) emit('signedIn', user)
+    const { user, version } = await api.login(username.value.trim(), password.value)
+    if (user) emit('signedIn', user, version)
   } catch (error) {
     failure.value = errorMessage(error)
   } finally {

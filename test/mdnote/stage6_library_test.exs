@@ -5,6 +5,7 @@ defmodule MDNote.Stage6LibraryTest do
   alias Ecto.Adapters.SQL
   alias MDNote.{Library, LibraryFixture, Repo}
   alias MDNote.Library.{Attachment, Attachments, Note, NoteAttachment, Notebook, Operation, Paths}
+  alias MDNote.Library.ProtectedNotes
 
   @moduletag :tmp_dir
   setup context, do: LibraryFixture.checkout(context)
@@ -95,6 +96,54 @@ defmodule MDNote.Stage6LibraryTest do
     assert File.exists?(Path.join(root, Paths.trash(note_entry.id)))
     assert :ok = Library.restore_trash(note_entry.id, %{"parent_id" => to.id})
     assert Repo.get!(Note, item.id).notebook_id == to.id
+  end
+
+  test "checks every trash entry before emptying and preserves live notes and shared attachments",
+       %{
+         root: root
+       } do
+    active = book("保留笔记本")
+    removed = book("待清空笔记本")
+    png = File.read!("priv/stage0/sample.png")
+    assert {:ok, asset} = Attachments.upload(upload(root, "shared.png", png))
+    kept = note(active, "保留笔记", "![图](../../#{asset.relative_path})")
+    single = note(active, "单独清空", "待清空内容")
+    child = note(removed, "目录内清空", "![图](../../#{asset.relative_path})")
+
+    assert {:ok, %{encrypted: true}} =
+             Library.enable_encryption(child.id, %{
+               "base_revision" => child.revision,
+               "password" => "trash-test",
+               "confirmation" => "trash-test"
+             })
+
+    assert [private_asset] = ProtectedNotes.owned_assets(child.id)
+    assert :ok = Library.delete_note(single.id)
+    assert :ok = Library.delete_notebook(removed.id, true)
+    assert {:ok, entries} = Library.list_trash()
+    assert length(entries) == 2
+
+    single_entry = Enum.find(entries, &(&1.kind == "note"))
+    file = Path.join(root, Paths.trash(single_entry.id))
+    original = File.read!(file)
+    File.write!(file, "外部修改")
+
+    assert {:error, :external_change} = Library.empty_trash()
+    assert {:ok, ^entries} = Library.list_trash()
+    assert Enum.all?(entries, &File.exists?(Path.join(root, Paths.trash(&1.id))))
+    assert Repo.all(Operation) == []
+
+    File.write!(file, original)
+    assert :ok = Library.empty_trash()
+    assert :ok = Library.empty_trash()
+    assert {:ok, []} = Library.list_trash()
+    refute Enum.any?(entries, &File.exists?(Path.join(root, Paths.trash(&1.id))))
+    assert {:error, :not_found} = Library.get_note(child.id)
+    refute Repo.get(Attachment, private_asset.id)
+    refute File.exists?(Path.join(root, private_asset.relative_path))
+    assert {:ok, %{content: _}} = Library.get_note(kept.id)
+    assert {:ok, %Attachment{}, ^png} = Attachments.get(asset.id)
+    assert Repo.all(Operation) == []
   end
 
   test "imports UTF-8 Markdown and portable attachments and exports a reimportable ZIP", %{

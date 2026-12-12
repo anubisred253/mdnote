@@ -8,7 +8,7 @@ defmodule MDNoteWeb.SessionController do
 
   def show(conn, _params) do
     user = Accounts.current_user(get_session(conn, :token))
-    json(conn, %{user: public_user(user), csrf_token: CSRFProtection.get_csrf_token()})
+    json(conn, session_data(user))
   end
 
   def create(conn, _params) do
@@ -71,7 +71,15 @@ defmodule MDNoteWeb.SessionController do
     |> configure_session(renew: true)
     |> clear_session()
     |> put_session(:token, token)
-    |> json(%{user: public_user(user), csrf_token: CSRFProtection.get_csrf_token()})
+    |> json(session_data(user))
+  end
+
+  defp session_data(user) do
+    %{
+      user: public_user(user),
+      csrf_token: CSRFProtection.get_csrf_token(),
+      version: :mdnote |> Application.spec(:vsn) |> to_string()
+    }
   end
 
   defp limited(conn, seconds) do

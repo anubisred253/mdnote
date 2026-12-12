@@ -55,6 +55,7 @@ defmodule MDNote.Library do
   def list_trash, do: Server.run(:list_trash, [])
   def restore_trash(id, params), do: Server.run(:restore_trash, [id, params])
   def purge_trash(id), do: Server.run(:purge_trash, [id])
+  def empty_trash, do: Server.run(:empty_trash, [])
   def import_markdown(params), do: Server.run(:import_markdown, [params])
   def export_markdown(params, access \\ nil), do: Server.run(:export_markdown, [params, access])
   def search(params), do: Server.run(:search, [params])
@@ -66,6 +67,7 @@ defmodule MDNote.Library do
   def perform(_root, :list_trash, []), do: Trash.list()
   def perform(root, :restore_trash, [id, params]), do: Trash.restore(root, id, params)
   def perform(root, :purge_trash, [id]), do: Trash.purge(root, id)
+  def perform(root, :empty_trash, []), do: Trash.empty(root)
   def perform(root, :import_markdown, [params]), do: Transfer.import_markdown(root, params)
 
   def perform(root, :export_markdown, [params, access]),
