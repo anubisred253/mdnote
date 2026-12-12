@@ -1,63 +1,84 @@
 # MDNote
 
-MDNote 是面向个人的私有化 Markdown 云笔记，提供三栏编辑、中英文全文检索、回收站、收藏及 Markdown 导入导出。详见 [项目设计说明](MDNote-项目设计说明.md)、[存储与 API](docs/stage-1.md) 和 [阶段 6 使用说明](docs/stage-6.md)。
+**面向个人的自托管 Markdown 笔记。**
 
-## 本地启动
+MDNote 将多级笔记本、三栏工作区和 Markdown 编辑器整合到一个浏览器应用中。电脑和手机访问同一个服务端笔记库。笔记正文和附件以普通文件保存在自己的服务器上，可随时迁移或用其他工具读取。
 
-工具版本见 [.tool-versions](.tool-versions)。本机验证使用 Erlang/OTP 28.5、Elixir 1.19.5（OTP 28 构建）和 Node.js 24.15.0。Windows 安装便携工具链后，将 Erlang 和 Elixir 的 `bin` 目录加入当前终端的 PATH 即可。
+![MDNote 桌面工作区，包含笔记本树、笔记列表和 Markdown 编辑器](docs/images/workspace.png)
 
-```sh
-mix local.hex --force
-mix local.rebar --force
-mix deps.get
-mix ecto.setup
-npm --prefix frontend ci
-npm --prefix frontend run build
-mix phx.server
+## 核心功能
+
+### 笔记组织与检索
+
+多级笔记本构成目录树，笔记支持新建、复制、重命名和跨目录移动。工作区提供全部笔记、最近编辑、收藏和回收站视图，笔记列表支持按标题、创建时间或更新时间排序。被删除的笔记和笔记本可以恢复，恢复时可选择目标目录和名称。
+
+全文检索涵盖笔记标题和正文，支持中文片段和不区分大小写的英文匹配。搜索结果附带正文摘要和所属笔记本。
+
+### 编辑与附件
+
+Markdown 编辑器支持即时渲染、所见即所得、源码与预览分屏三种模式。常用表格、任务列表、代码块、数学公式和 Mermaid 图表可随正文呈现，长文支持文档大纲。
+
+编辑内容自动保存。修订校验防止不同浏览器窗口用旧版本覆盖已保存的修改，冲突草稿可以另存为新笔记。图片和其他附件以原始文件保存，正文使用可迁移的相对链接。笔记或笔记本移动后，系统会更新受管理的附件链接。
+
+### 导入导出与界面
+
+导入支持 UTF-8 Markdown 文件以及含附件的多级目录。单篇无附件的笔记可以导出为 `.md`，含附件的笔记、笔记本和整个笔记库可以打包为 ZIP。归档保留笔记目录及正文引用的附件。
+
+桌面端采用笔记本、笔记列表、编辑器三栏布局，移动端采用逐栏导航。主题、正文字体、字号和阅读宽度由当前浏览器独立保存。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    browser["浏览器<br/>Vue 3 · Vditor"]
+    subgraph service["单个 MDNote 容器"]
+        endpoint["Bandit · Phoenix<br/>静态资源 / JSON API"]
+        library["笔记库服务<br/>修订校验 / 操作恢复"]
+        endpoint --> library
+    end
+    subgraph storage["宿主机持久化目录"]
+        sqlite[("SQLite<br/>账户、目录、元数据和索引")]
+        files["文件系统<br/>Markdown、附件和回收站"]
+    end
+    browser <-->|"同源 HTTP / HTTPS"| endpoint
+    endpoint -->|"登录和会话"| sqlite
+    library -->|"Ecto"| sqlite
+    library --> files
 ```
 
-首次使用前初始化账户，然后打开 `http://127.0.0.1:4000` 登录。Phoenix 同源提供页面、API 和 Vditor 资源。阶段 0 的样本验证页在 `/stage0`。开发时可在 Phoenix 运行期间启动 `npm --prefix frontend run dev`，从 Vite 页面访问同一个后端。后端端口通过 `PORT` 配置，Vite 代理目标通过 `MDNOTE_BACKEND_URL` 配置。
+前端采用 Vue 3、TypeScript 和 Vite。前端构建产物及 Vditor 渲染资源与 Elixir/Phoenix Release 一起打包，由同一服务提供网页、API 和附件访问。生产部署只需一个容器及一个持久化数据目录。
 
-Windows PowerShell 可用 `mix.bat` 和 `npm.cmd` 调用相同命令。若通过 Elixir 官方 Windows 安装脚本安装到默认用户目录，可为当前 PowerShell 会话设置 PATH：
+**正文与元数据。** 每个笔记本对应文件目录，每篇笔记对应一个 UTF-8 Markdown 文件。SQLite 以稳定 ID 关联目录、笔记和附件，并保存账户、修订号和可重建的搜索索引。Markdown 文件是笔记正文的来源。
 
-```powershell
-$installs = "$env:USERPROFILE\.elixir-install\installs"
-$env:PATH = "$installs\elixir\1.19.5-otp-28\bin;$installs\otp\28.5\bin;$env:PATH"
+**写入与恢复。** 笔记库服务串行处理变更。保存时检查修订号和文件哈希，记录操作意图后写入文件、提交元数据并更新索引。写入中断后，服务根据操作日志和文件状态恢复。跨组件的维护细节见 [开发指南](docs/development.md#存储和故障恢复)。
+
+### 数据目录
+
+```text
+data/
+├── mdnote.db        SQLite 数据库
+├── notebooks/      Markdown 正文和笔记本目录
+├── attachments/    原始附件文件
+├── trash/          回收站
+└── runtime/        操作日志与恢复暂存
 ```
 
-## 初始化账户
+每个运行实例使用独立数据目录。数据目录的完整备份覆盖账户、回收站和全部附件。恢复整个部署时，还需保留部署配置。导出用于交换或迁移笔记。恢复步骤见 [备份、恢复与回退](docs/release.md#备份恢复与回退)。
 
-执行 `mix ecto.setup` 后，在本机 PowerShell 中创建账户。
+## 部署与发布
 
-```powershell
-$env:MDNOTE_INITIAL_PASSWORD = Read-Host 'MDNote 初始密码' -MaskInput
-try {
-  mix.bat mdnote.create_user USERNAME
-} finally {
-  Remove-Item Env:MDNOTE_INITIAL_PASSWORD
-}
-```
+MDNote 以带版本号的 `linux/amd64` 镜像交付，支持 Docker Compose v2，已在 x86-64 群晖上完成离线部署验证。发布到镜像仓库的版本可通过单条命令安装或升级；离线环境可使用同版本的镜像 TAR 和校验文件。
 
-选择至少 12 个字符的密码。命令只创建一次账户。登录后，先创建笔记本，再新建笔记。正文编辑后自动保存，也可用「保存」或 Ctrl+S／⌘S 立即提交。顶部搜索可查标题和正文，结果显示在笔记列表中。编辑器工具栏提供插入附件和大纲。接口与恢复步骤见 [阶段 1 存储与 API](docs/stage-1.md) 和 [阶段 4 验收记录](docs/stage-4.md)。
+安装初始化单一账户。升级会先备份数据，然后切换镜像并沿用原数据目录和账户。默认监听部署主机的回环地址 8780 端口，也可配置局域网绑定。平台要求、命令和回退流程见 [部署与发布指南](docs/release.md)。
 
-## 测试
+## 开发
 
-```sh
-mix format --check-formatted
-mix test
-npm --prefix frontend run build
-npm --prefix frontend exec -- playwright install chromium
-npm --prefix frontend run test:e2e
-```
+| 路径 | 内容 |
+| --- | --- |
+| `frontend/` | Vue 工作区、Vditor 集成与浏览器测试 |
+| `lib/mdnote_web/` | HTTP 服务、会话、API 及附件响应 |
+| `lib/mdnote/` | 笔记库、账户、检索及数据恢复 |
+| `priv/repo/migrations/` | SQLite 数据迁移 |
+| `scripts/` | 构建、部署、备份与恢复脚本 |
 
-浏览器测试按套件建立并清理独立的 SQLite 文件、Markdown 目录和测试账户，启动默认端口为 `4177` 的 Phoenix。可设置 `MDNOTE_BROWSER_CHANNEL=msedge` 使用本机 Edge，或设置 `MDNOTE_TEST_PORT` 更换测试端口。编辑专项使用 `--editing-only`，检索与稳定性专项使用 `--stability-only`，笔记管理和设置专项使用 `--management-only`。
-
-样本在 `priv/stage0/`，开发及测试 SQLite 数据在 `data/`，前端构建产物在 `priv/static/`。Markdown 正文和附件分别存于 `DATA_DIR/notebooks/`、`DATA_DIR/attachments/`。开发默认数据根目录为 `data/library-dev/`，可用 `DATA_DIR` 和 `DATABASE_PATH` 指定独立数据根目录与 SQLite 文件。
-
-## 构建、群晖部署和备份恢复
-
-版本化镜像、一条命令安装或升级及离线部署包见 [发布与部署说明](docs/release.md)。
-
-生产发布使用单容器 Phoenix Release。开发机通过 `sh scripts/build-image.sh` 构建 `mdnote:0.2.0` 的 `linux/amd64` 镜像，再用 `sh scripts/export-image.sh mdnote:0.2.0 dist/mdnote-0.2.0-linux-amd64.tar` 导出给群晖离线导入。Compose 运行参数见 [.env.example](.env.example)，容器的数据挂载包含 SQLite、Markdown、附件、回收站和恢复日志。
-
-当前发布包和旧库升级流程见 [0.2.0 整体验收](docs/acceptance.md)。群晖初始化、访问地址、版本回退及恢复演练见 [阶段 5 部署和恢复](docs/stage-5.md)。
+工具链版本见 [.tool-versions](.tool-versions)。本地启动、账号初始化与测试见 [开发指南](docs/development.md)。
