@@ -48,21 +48,63 @@ defmodule MDNote.Accounts do
   end
 
   def new_session(user, previous_token) do
-    token = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
     now = DateTime.utc_now(:second)
 
     Repo.transact(fn ->
-      Repo.delete_all(from session in Session, where: session.expires_at <= ^now)
-      revoke_session(previous_token)
+      case Repo.get(User, user.id) do
+        %User{password_hash: hash} when hash == user.password_hash ->
+          Repo.delete_all(from session in Session, where: session.expires_at <= ^now)
+          revoke_session(previous_token)
+          {:ok, insert_session(user.id, now)}
 
-      Repo.insert!(%Session{
-        token_hash: token_hash(token),
-        user_id: user.id,
-        expires_at: DateTime.add(now, @session_seconds, :second)
-      })
-
-      {:ok, token}
+        _ ->
+          {:error, :invalid_credentials}
+      end
     end)
+  end
+
+  def change_password(user, token, current, password, confirmation) do
+    cond do
+      not valid_password?(password) ->
+        {:error, :invalid_password}
+
+      password != confirmation ->
+        {:error, :password_mismatch}
+
+      not (is_binary(current) and byte_size(current) <= 1024 and
+               Password.verify(current, user.password_hash)) ->
+        {:error, :wrong_current_password}
+
+      true ->
+        replace_password(user, token, Password.hash(password))
+    end
+  end
+
+  defp replace_password(user, token, hash) do
+    Repo.transact(fn ->
+      case current_user(token) do
+        %User{id: id, password_hash: current_hash}
+        when id == user.id and current_hash == user.password_hash ->
+          {:ok, _} = user |> Ecto.Changeset.change(password_hash: hash) |> Repo.update()
+          Repo.delete_all(from session in Session, where: session.user_id == ^id)
+          {:ok, insert_session(id, DateTime.utc_now(:second))}
+
+        _ ->
+          {:error, :authentication_required}
+      end
+    end)
+  end
+
+  defp insert_session(user_id, now) do
+    token = :crypto.strong_rand_bytes(32) |> Base.url_encode64(padding: false)
+
+    Repo.insert!(%Session{
+      token_hash: token_hash(token),
+      user_id: user_id,
+      expires_at: DateTime.add(now, @session_seconds, :second)
+    })
+
+    token
   end
 
   def current_user(<<token::binary-size(43)>>) do

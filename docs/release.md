@@ -9,28 +9,30 @@
 以下命令适用于对应版本已发布、主机可访问 GitHub 和 GHCR 的情况。以有 Docker 权限且能创建数据目录的账户运行。默认发布到主机回环地址的 8780 端口。需要从局域网访问时，可将命令中的 `sudo sh` 换成 `sudo env MDNOTE_BIND_IP=192.168.1.50 sh`，地址填目标主机的实际局域网 IPv4。
 
 ```sh
-v=0.2.0; curl -fsSL "https://github.com/anubisred253/mdnote/releases/download/v$v/mdnote-setup.sh" -o ./mdnote-setup.sh && sudo sh ./mdnote-setup.sh install /opt/mdnote "$v"
+v=0.2.3; curl -fsSL "https://github.com/anubisred253/mdnote/releases/download/v$v/mdnote-setup.sh" -o ./mdnote-setup.sh && sudo sh ./mdnote-setup.sh install /opt/mdnote "$v"
 ```
 
 安装会提示输入首个账户的密码，创建独立目录和会话密钥，再启动服务并初始化账户。账户名默认为 `admin`。如需自定义，可将命令中的 `sudo sh` 换成 `sudo env MDNOTE_USERNAME=alice sh`。
 
 ```sh
-v=0.2.1; curl -fsSL "https://github.com/anubisred253/mdnote/releases/download/v$v/mdnote-setup.sh" -o ./mdnote-setup.sh && sudo sh ./mdnote-setup.sh upgrade /opt/mdnote "$v"
+v=0.2.3; curl -fsSL "https://github.com/anubisred253/mdnote/releases/download/v$v/mdnote-setup.sh" -o ./mdnote-setup.sh && sudo sh ./mdnote-setup.sh upgrade /opt/mdnote "$v"
 ```
 
 把示例版本换成已发布的目标版本。升级使用原项目路径和 Compose 配置。脚本获取镜像后会短暂停机，将旧 `.env` 与数据归档保存在项目的 `backups/` 中，再切换镜像并等待健康检查。可通过 `MDNOTE_BACKUP_DIR` 指定其他备份位置。若新版本启动失败，脚本会停止新容器并报告备份路径。恢复步骤见 [备份、恢复与回退](#备份恢复与回退)。
 
 ## 离线安装与升级
 
-把同一版本的部署包、镜像 TAR 和镜像的 `.sha256` 文件传到目标主机。解压部署包，运行以下命令。将 `install` 换为 `upgrade` 即可升级已有项目。
+本地发布产物位于 `dist/releases/v0.2.3/`。把同一版本的部署包、镜像 TAR 和镜像的 `.sha256` 文件传到目标主机。解压部署包，运行以下命令。将 `install` 换为 `upgrade` 即可升级已有项目。
 
 ```sh
-sudo sh scripts/mdnote.sh install /opt/mdnote ghcr.io/anubisred253/mdnote:0.2.0 /path/to/mdnote-0.2.0-linux-amd64.tar
+sudo sh scripts/mdnote.sh install /opt/mdnote mdnote:0.2.3 /path/to/mdnote-0.2.3-linux-amd64.tar
 ```
 
-归档中的标签须与命令指定的镜像一致。现有裸标签离线包可使用包内实际标签，例如 `mdnote:0.2.0`。
+归档中的标签须与命令指定的镜像一致。使用 GitHub Release 下载的镜像 TAR 时，请使用带仓库前缀的标签，例如 `ghcr.io/anubisred253/mdnote:0.2.3`。
 
 ## 备份、恢复与回退
+
+启用单篇笔记加密时，请通过 HTTPS 访问 MDNote，保护传输中的密码和正文。笔记密码随笔记库独立于登录账户，恢复加密笔记需要原密码。备份完整的数据目录可同时保留密文和恢复所需的元数据。加密前生成的备份可能含明文，通过 Markdown 导出的明文也需要单独保管。
 
 手动备份时，在 **Compose 项目目录**运行部署包中的 `backup.sh`。应用会短暂停机，待归档完成后恢复原运行状态。备份目的目录需已存在，并位于业务数据目录之外。
 
@@ -54,11 +56,11 @@ sudo sh /path/to/mdnote-deploy/scripts/restore.sh /path/to/backups/mdnote.tar.gz
 在已有本地镜像的情况下，可单独生成部署包与离线镜像归档。
 
 ```sh
-sh scripts/release-assets.sh 0.2.0 mdnote:0.2.0 dist/releases/v0.2.0
+sh scripts/release-assets.sh 0.2.3 mdnote:0.2.3 dist/releases/v0.2.3
 ```
 
 相关 Docker 命令见 [镜像导出文档](https://docs.docker.com/reference/cli/docker/image/save/)。
 
 ## 独立验证
 
-在一次性 Linux Docker 环境载入 `mdnote:0.1.0`、`mdnote:0.2.0` 与 `registry:3` 后，可运行 `sh test/deployment.sh`。测试会启动本地镜像仓库，验证联网安装、旧库升级和恢复，再关闭仓库并从 TAR 安装。
+历史升级回归使用 [test/deployment.sh](../test/deployment.sh)。在独立环境中准备脚本指定的两版测试镜像和 `registry:3` 即可运行。它会验证联网安装、升级、备份恢复和离线安装。

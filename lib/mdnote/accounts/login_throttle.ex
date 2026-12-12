@@ -7,13 +7,29 @@ defmodule MDNote.Accounts.LoginThrottle do
   @client_limit 5
   @global_limit 30
 
-  def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
-  def take(client), do: GenServer.call(__MODULE__, client)
+  def start_link([]), do: start_link(__MODULE__)
+  def start_link(name), do: GenServer.start_link(__MODULE__, nil, name: name)
+  def take(client, server \\ __MODULE__), do: GenServer.call(server, client)
+  def refund(client, server), do: GenServer.call(server, {:refund, client})
 
   @impl true
   def init(nil), do: {:ok, nil}
 
   @impl true
+  def handle_call({:refund, client}, _from, state) do
+    {deadline, total, clients} = current_window(state, System.monotonic_time(:second))
+    count = Map.get(clients, client, 0)
+
+    if count > 0 do
+      remaining =
+        if count == 1, do: Map.delete(clients, client), else: Map.put(clients, client, count - 1)
+
+      {:reply, :ok, {deadline, total - 1, remaining}}
+    else
+      {:reply, :ok, {deadline, total, clients}}
+    end
+  end
+
   def handle_call(client, _from, state) do
     now = System.monotonic_time(:second)
     {deadline, total, clients} = current_window(state, now)

@@ -2,7 +2,17 @@ defmodule MDNote.Library.Transfer do
   @moduledoc false
   import Ecto.Query
   alias MDNote.Library
-  alias MDNote.Library.{AttachmentLinks, Attachments, Journal, Note, Notebook, Paths}
+
+  alias MDNote.Library.{
+    AttachmentLinks,
+    Attachments,
+    Journal,
+    Note,
+    Notebook,
+    Paths,
+    ProtectedNotes
+  }
+
   alias MDNote.Repo
 
   @file_count 240
@@ -301,17 +311,34 @@ defmodule MDNote.Library.Transfer do
     end)
   end
 
-  def export_markdown(root, params) do
-    with {:ok, notes, directories, name, single?} <- export_scope(params),
+  def export_markdown(root, params, access) do
+    with {:ok, candidates, directories, name, single?} <- export_scope(params),
+         {notes, skipped} <- exportable(candidates, single?),
+         access = if(single? and Enum.any?(notes, & &1.key_envelope), do: access),
          true <- length(notes) + length(directories) <= @export_count,
-         {:ok, documents, refs, total} <- export_notes(root, notes),
+         {:ok, documents, refs, total} <- export_notes(root, notes, access),
          {:ok, assets} <-
-           export_assets(root, refs, total, @export_count - length(notes) - length(directories)) do
-      package(documents, directories, assets, name, single?)
+           export_assets(
+             root,
+             refs,
+             total,
+             @export_count - length(notes) - length(directories),
+             access
+           ),
+         {:ok, {filename, mime, body} = archive} <-
+           package(documents, directories, assets, name, single?) do
+      if skipped == 0, do: {:ok, archive}, else: {:ok, {filename, mime, body, skipped}}
     else
       false -> {:error, :transfer_too_large}
       error -> error
     end
+  end
+
+  defp exportable(notes, true), do: {notes, 0}
+
+  defp exportable(notes, false) do
+    {plain, encrypted} = Enum.split_with(notes, &is_nil(&1.key_envelope))
+    {plain, length(encrypted)}
   end
 
   defp export_scope(%{"note_id" => id}) do
@@ -333,9 +360,9 @@ defmodule MDNote.Library.Transfer do
       {:ok, Repo.all(Note), Repo.all(from book in Notebook, select: book.relative_path), "MDNote",
        false}
 
-  defp export_notes(root, notes) do
+  defp export_notes(root, notes, access) do
     Enum.reduce_while(notes, {:ok, [], MapSet.new(), 0}, fn note, {:ok, docs, ids, bytes} ->
-      with {:ok, body} <- Paths.read_note(root, note.relative_path, note.content_hash),
+      with {:ok, body} <- ProtectedNotes.read(root, note, access),
            true <- bytes + byte_size(body) <= @export_bytes,
            {:ok, refs} <- AttachmentLinks.references(body, note.relative_path) do
         {:cont,
@@ -348,12 +375,12 @@ defmodule MDNote.Library.Transfer do
     end)
   end
 
-  defp export_assets(root, ids, bytes, slots) do
+  defp export_assets(root, ids, bytes, slots, access) do
     if MapSet.size(ids) > slots do
       {:error, :transfer_too_large}
     else
       Enum.reduce_while(ids, {:ok, [], bytes}, fn id, {:ok, entries, bytes} ->
-        with {:ok, asset, data} <- Attachments.read(root, id, nil),
+        with {:ok, asset, data} <- Attachments.read(root, id, nil, access),
              true <- bytes + byte_size(data) <= @export_bytes do
           {:cont,
            {:ok, [{String.to_charlist(asset.relative_path), data} | entries],

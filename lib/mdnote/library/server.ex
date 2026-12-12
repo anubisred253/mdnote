@@ -11,6 +11,7 @@ defmodule MDNote.Library.Server do
     :list_notebooks,
     :list_notes,
     :get_note,
+    :unlock_note,
     :get_attachment,
     :rebuild_search,
     :list_trash,
@@ -34,6 +35,10 @@ defmodule MDNote.Library.Server do
 
     {:ok, nil}
   end
+
+  @impl true
+  def format_status(status),
+    do: status |> Map.replace(:message, :redacted) |> Map.replace(:log, [])
 
   @impl true
   def handle_call({operation, args}, _from, state) do

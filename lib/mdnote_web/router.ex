@@ -45,6 +45,21 @@ defmodule MDNoteWeb.Router do
   scope "/library", MDNoteWeb do
     pipe_through [:session, :authenticated]
     get "/attachments/:filename", AttachmentController, :asset
+    get "/private/:unlock/attachments/:filename", AttachmentController, :private_asset, log: false
+  end
+
+  scope "/api", MDNoteWeb do
+    pipe_through [:session, :authenticated, :csrf]
+    post "/notes/:id/private-attachments", AttachmentController, :create_private, log: false
+    delete "/notes/:id/unlock", LibraryController, :close_unlock
+  end
+
+  scope "/api", MDNoteWeb do
+    pipe_through [:session, :authenticated, :csrf, :credentials]
+    put "/session/password", SessionController, :change_password, log: false
+    post "/notes/:id/unlock", LibraryController, :unlock, log: false
+    post "/notes/:id/encryption", LibraryController, :enable_encryption, log: false
+    post "/notes/:id/decryption", LibraryController, :disable_encryption, log: false
   end
 
   scope "/api", MDNoteWeb do

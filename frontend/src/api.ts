@@ -1,10 +1,11 @@
 export interface User { id: number; username: string }
-export interface Notebook { id: string; name: string; parent_id: string | null; children: Notebook[] }
+export interface Notebook { id: string; name: string; parent_id: string | null; children: Notebook[]; note_count: number }
 export interface NoteSummary {
   id: string; title: string; notebook_id: string; relative_path: string; excerpt: string; revision: number; updated_at: string
   favorite: boolean
+  encrypted: boolean
 }
-export interface Note extends NoteSummary { content: string }
+export interface Note extends NoteSummary { content?: string }
 export interface SearchResult extends NoteSummary { notebook_path: string }
 interface SearchReport { results: SearchResult[]; has_more: boolean; skipped: number }
 type NotesScope = { kind: 'all' | 'recent' | 'favorites' } | { kind: 'notebook'; id: string }
@@ -33,16 +34,26 @@ export class ApiError extends Error {
   }
 }
 
-async function send(path: string, method: string, body?: Body | FormData, download = false) {
-  const headers = new Headers({ Accept: download ? '*/*' : 'application/json' })
+type RequestOptions = { download?: boolean; unlock?: string; keepalive?: boolean; timeoutMs?: number }
+
+async function send(path: string, method: string, body?: Body | FormData | File, options: RequestOptions = {}) {
+  const headers = new Headers({ Accept: options.download ? '*/*' : 'application/json' })
   if (method !== 'GET') headers.set('X-CSRF-Token', csrfToken)
+  if (options.unlock) headers.set('X-MDNote-Unlock', options.unlock)
   const multipart = body instanceof FormData
-  if (body && !multipart) headers.set('Content-Type', 'application/json')
+  const file = body instanceof File
+  if (file) {
+    headers.set('Content-Type', 'application/octet-stream')
+    headers.set('X-MDNote-Filename', encodeURIComponent(body.name))
+  } else if (body && !multipart) {
+    headers.set('Content-Type', 'application/json')
+  }
   let response: Response
   try {
     response = await fetch('/api' + path, {
-      method, headers, credentials: 'same-origin', body: multipart ? body : body && JSON.stringify(body),
-      signal: AbortSignal.timeout(multipart || download ? 120_000 : 20_000),
+      method, headers, credentials: 'same-origin', body: multipart || file ? body : body && JSON.stringify(body),
+      keepalive: options.keepalive,
+      signal: AbortSignal.timeout(options.timeoutMs ?? (multipart || file || options.download ? 120_000 : 20_000)),
     })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'TimeoutError') {
@@ -57,8 +68,8 @@ async function send(path: string, method: string, body?: Body | FormData, downlo
   return response
 }
 
-async function request<T>(path: string, method = 'GET', body?: Body | FormData): Promise<T> {
-  const response = await send(path, method, body)
+async function request<T>(path: string, method = 'GET', body?: Body | FormData | File, options?: RequestOptions): Promise<T> {
+  const response = await send(path, method, body, options)
   return response.status === 204 ? undefined as T : await response.json() as T
 }
 
@@ -74,10 +85,14 @@ const notePath = (id: string) => '/notes/' + encodeURIComponent(id)
 export const api = {
   session: () => session('GET'),
   login: (username: string, password: string) => session('POST', { username, password }),
+  async changePassword(current_password: string, new_password: string, confirmation: string) {
+    const result = await request<Session>('/session/password', 'PUT', { current_password, new_password, confirmation })
+    csrfToken = result.csrf_token
+  },
   async logout() { await request<void>('/session', 'DELETE'); csrfToken = '' },
   notebooks: async () => (await request<{ notebooks: Notebook[] }>('/notebooks')).notebooks,
   createNotebook: async (name: string, parent_id: string | null) =>
-    (await request<{ notebook: Notebook }>('/notebooks', 'POST', { name, parent_id })).notebook,
+    (await request<{ notebook: Omit<Notebook, 'children' | 'note_count'> }>('/notebooks', 'POST', { name, parent_id })).notebook,
   updateNotebook: (id: string, data: Body) => request(bookPath(id), 'PATCH', data),
   deleteNotebook: (id: string) => request<void>(bookPath(id) + '?recursive=true', 'DELETE'),
   async notes(scope: NotesScope, sort: Sort) {
@@ -89,8 +104,16 @@ export const api = {
   note: async (id: string) => (await request<{ note: Note }>(notePath(id))).note,
   createNote: async (title: string, notebook_id: string, content = '') =>
     (await request<{ note: NoteSummary }>('/notes', 'POST', { title, notebook_id, content })).note,
-  saveNote: async (id: string, content: string, base_revision: number) =>
-    (await request<{ note: NoteSummary }>(notePath(id) + '/content', 'PUT', { content, base_revision })).note,
+  saveNote: async (id: string, content: string, base_revision: number, unlock?: string) =>
+    (await request<{ note: NoteSummary }>(notePath(id) + '/content', 'PUT', { content, base_revision }, { unlock })).note,
+  unlockNote: (id: string, password: string) =>
+    request<{ note: Note; unlock: string }>(notePath(id) + '/unlock', 'POST', { password }),
+  closeUnlock: (id: string, unlock: string) =>
+    request<void>(notePath(id) + '/unlock', 'DELETE', undefined, { unlock, keepalive: true }),
+  enableEncryption: async (id: string, base_revision: number, password: string, confirmation: string) =>
+    (await request<{ note: Note }>(notePath(id) + '/encryption', 'POST', { base_revision, password, confirmation }, { timeoutMs: 120_000 })).note,
+  disableEncryption: async (id: string, base_revision: number, password: string) =>
+    (await request<{ note: Note }>(notePath(id) + '/decryption', 'POST', { base_revision, password }, { timeoutMs: 120_000 })).note,
   updateNote: (id: string, data: Body) => request(notePath(id), 'PATCH', data),
   copyNote: async (id: string) =>
     (await request<{ note: NoteSummary }>(notePath(id) + '/copy', 'POST')).note,
@@ -109,9 +132,9 @@ export const api = {
     for (const file of files) form.append('files[]', file)
     return (await request<{ imported: ImportResult }>('/import', 'POST', form)).imported
   },
-  async downloadMarkdown(scope: { note_id?: string; notebook_id?: string } = {}) {
+  async downloadMarkdown(scope: { note_id?: string; notebook_id?: string } = {}, unlock?: string) {
     const query = new URLSearchParams(scope)
-    const response = await send('/export?' + query, 'GET', undefined, true)
+    const response = await send('/export?' + query, 'GET', undefined, { download: true, unlock })
     const encoded = response.headers.get('content-disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
     const anchor = document.createElement('a')
     const url = URL.createObjectURL(await response.blob())
@@ -119,13 +142,18 @@ export const api = {
     anchor.download = encoded ? decodeURIComponent(encoded) : 'MDNote.zip'
     anchor.click()
     setTimeout(() => URL.revokeObjectURL(url), 30_000)
+    return Number(response.headers.get('x-mdnote-skipped-encrypted') ?? '0')
   },
   async search(query: string, offset: number) {
     const params = new URLSearchParams({ q: query, offset: String(offset) })
     return (await request<{ search: SearchReport }>('/search?' + params)).search
   },
   rebuildSearch: () => request('/search/rebuild', 'POST', {}),
-  async uploadAttachment(file: File) {
+  async uploadAttachment(file: File, protection?: { noteId: string; unlock: string }) {
+    if (protection) {
+      const { noteId, unlock } = protection
+      return (await request<{ attachment: Attachment }>(notePath(noteId) + '/private-attachments', 'POST', file, { unlock })).attachment
+    }
     const form = new FormData()
     form.set('file', file)
     return (await request<{ attachment: Attachment }>('/attachments', 'POST', form)).attachment
@@ -134,7 +162,19 @@ export const api = {
 
 const messages: Record<string, string> = {
   invalid_credentials: '账户名或密码有误。',
+  wrong_current_password: '当前登录密码有误。',
+  invalid_password: '新登录密码至少 12 个字符，最多 1024 字节。',
   rate_limited: '登录尝试过于频繁，请稍后重试。',
+  note_unlock_rate_limited: '密码尝试过于频繁，请稍后重试。',
+  too_many_unlocks: '已打开过多加密笔记，请关闭其他页面后重试。',
+  note_locked: '请先输入这篇笔记的密码。',
+  wrong_note_password: '笔记密码有误。',
+  invalid_note_password: '笔记密码至少 6 个字符，最多 1024 字节。',
+  password_mismatch: '两次输入的密码不一致。',
+  note_not_encrypted: '这篇笔记已是普通笔记，请重新打开。',
+  note_already_encrypted: '这篇笔记已经加密，请重新打开。',
+  private_attachment: '有附件缺失或属于其他加密笔记，请检查引用。',
+  encrypted_copy: '请先解除加密，再复制笔记。',
   not_found: '该笔记或笔记本已不存在。',
   name_conflict: '目标目录中已有同名项目。',
   invalid_name: '名称无效，请检查长度和文件名字符。',

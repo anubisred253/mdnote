@@ -18,7 +18,7 @@ case "$target" in -*) die 'Invalid image reference';; esac
 version=${target##*:}
 case "$target" in *@*|*' '*) die 'Expected a version tag';; esac
 printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
-  die 'Use an explicit version such as 0.2.0'
+  die 'Use an explicit version in X.Y.Z form'
 if [ -n "$archive" ]; then
   archive=$(realpath -- "$archive")
 fi

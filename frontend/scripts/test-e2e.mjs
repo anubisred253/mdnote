@@ -53,7 +53,7 @@ async function suite(name, args) {
 
 try {
   const args = process.argv.slice(2)
-  const modes = ['editing', 'stability', 'management']
+  const modes = ['editing', 'stability', 'management', 'encryption', 'account']
   const selected = modes.filter(mode => args.includes('--' + mode + '-only'))
   const options = args.filter(arg => !modes.some(mode => arg === '--' + mode + '-only'))
   for (const name of selected.length ? selected : ['regression', ...modes]) await suite(name, options)

@@ -2,7 +2,7 @@
 import DialogShell from './DialogShell.vue'
 import { preferences, resetPreferences } from './preferences'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; changePassword: [] }>()
 </script>
 
 <template>
@@ -33,6 +33,9 @@ const emit = defineEmits<{ close: [] }>()
           <option value="reading">阅读宽度</option>
         </select>
       </label>
+      <div>
+        <button class="button" type="button" @click="emit('changePassword')">修改登录密码</button>
+      </div>
       <div class="dialog-actions">
         <button class="button quiet" type="button" @click="resetPreferences">恢复默认</button>
         <button class="button primary" type="button" @click="emit('close')">完成</button>

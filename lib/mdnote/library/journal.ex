@@ -19,9 +19,17 @@ defmodule MDNote.Library.Journal do
       :revision,
       :content_hash,
       :favorite,
+      :key_envelope,
       :inserted_at
     ],
-    Attachment => [:original_name, :relative_path, :mime_type, :size, :content_hash],
+    Attachment => [
+      :original_name,
+      :relative_path,
+      :mime_type,
+      :size,
+      :content_hash,
+      :private_note_id
+    ],
     TrashEntry => [:kind, :original_path, :manifest, :fingerprint]
   }
 

@@ -10,10 +10,14 @@ defmodule MDNoteWeb.Endpoint do
   plug Plug.Static,
     at: "/",
     from: :mdnote,
-    only: ~w(assets vditor)
+    only: ~w(assets vditor favicon.ico)
 
   plug Plug.RequestId
-  plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+
+  plug Plug.Telemetry,
+    event_prefix: [:phoenix, :endpoint],
+    log: {__MODULE__, :request_log_level, []}
+
   plug :fetch_query_params
 
   @session Plug.Session.init(
@@ -28,6 +32,9 @@ defmodule MDNoteWeb.Endpoint do
 
   plug :session
   plug MDNoteWeb.Router
+
+  def request_log_level(%Plug.Conn{path_info: ["library", "private" | _]}), do: false
+  def request_log_level(_), do: :info
 
   defp session(conn, _opts) do
     cookie_opts =

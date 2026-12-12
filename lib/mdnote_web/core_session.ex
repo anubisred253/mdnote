@@ -6,6 +6,13 @@ defmodule MDNoteWeb.CoreSession do
 
   def init(action), do: action
 
+  def note_access(conn) do
+    case get_req_header(conn, "x-mdnote-unlock") do
+      [token] when byte_size(token) == 43 -> {get_session(conn, :token), token}
+      _ -> nil
+    end
+  end
+
   def call(conn, :no_cache), do: put_resp_header(conn, "cache-control", "no-store")
 
   def call(conn, :require_user) do

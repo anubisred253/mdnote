@@ -35,7 +35,11 @@ defmodule MDNote.LibraryTest do
 
     assert {:ok, tree} = Library.list_notebooks()
     destination = Enum.find(tree, &(&1.id == archive.id))
-    assert [%{id: b_id, children: [%{id: c_id, children: []}]}] = destination.children
+    assert destination.note_count == 0
+
+    assert [%{id: b_id, note_count: 0, children: [%{id: c_id, note_count: 1, children: []}]}] =
+             destination.children
+
     assert {b_id, c_id} == {b.id, c.id}
     assert :ok = Library.delete_notebook(a.id)
     refute File.exists?(Path.join(root, a.relative_path))

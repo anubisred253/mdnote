@@ -2,8 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { api, ApiError, errorMessage, type Note, type NoteSummary, type Notebook, type Scope, type Sort, type TrashEntry, type User } from './api'
 import DialogShell from './DialogShell.vue'
+import ChangePasswordDialog from './ChangePasswordDialog.vue'
 import ImportDialog from './ImportDialog.vue'
 import MarkdownEditor from './MarkdownEditor.vue'
+import NotePasswordDialog from './NotePasswordDialog.vue'
 import NotebookTree from './NotebookTree.vue'
 import SettingsDialog from './SettingsDialog.vue'
 import { useNoteSearch } from './useNoteSearch'
@@ -25,6 +27,7 @@ type Command = {
   name?: { label: string; value: string }
   destination?: { label: string; choices: Option[]; value: string }
   warning?: string
+  confirm?: string
   preservesDraft?: boolean
   run: (name: string, destination: string) => Promise<void>
 }
@@ -37,6 +40,10 @@ const sort = ref<Sort>('updated_at')
 const notes = ref<NoteSummary[]>([])
 const trashItems = ref<TrashEntry[]>([])
 const note = shallowRef<Note | null>(null)
+const protection = shallowRef<{ noteId: string; unlock: string }>()
+const unlockExpired = ref(false)
+const passwordDialog = shallowRef<{ id: string; mode: 'enable' | 'unlock' | 'disable' } | null>(null)
+const passwordError = ref('')
 const editor = ref<InstanceType<typeof MarkdownEditor>>()
 const editorKey = ref(0)
 const ready = ref(false)
@@ -52,6 +59,8 @@ const pane = ref<'tree' | 'list' | 'editor'>('tree')
 const error = ref('')
 const notice = ref('')
 const settingsOpen = ref(false)
+const loginPasswordOpen = ref(false)
+const loginPasswordError = ref('')
 const importOpen = ref(false)
 const needsIndexRepair = ref(false)
 const saveState = ref<'idle' | 'saving' | 'failed' | 'conflict'>('idle')
@@ -92,6 +101,7 @@ const scopeTitle = computed(() => currentBook.value?.name ??
 const showTrash = computed(() => scope.value.kind === 'trash' && !searchQuery.value)
 const noteBookLabel = computed(() => flat.value.find(({ book }) => book.id === note.value?.notebook_id)?.label)
 const visibleNotes = computed(() => searchQuery.value ? searchResults.value : notes.value)
+const noteLocked = computed(() => note.value?.encrypted && !protection.value)
 const searchLocation = computed(() => new Map(searchResults.value.map(result =>
   [result.id, result.notebook_path.replace(/^notebooks\//, '').split('/').join(' / ')])))
 const saveLabel = computed(() => {
@@ -116,6 +126,9 @@ function writeRoute() {
 }
 
 function selectEditor(selected: Note | null, focus = false) {
+  closeUnlock()
+  unlockExpired.value = false
+  passwordDialog.value = null
   resetSaveClock()
   editingTitle.value = false
   note.value = selected
@@ -124,6 +137,12 @@ function selectEditor(selected: Note | null, focus = false) {
   saveState.value = 'idle'
   focusOnReady.value = focus
   editorKey.value++
+}
+
+function closeUnlock() {
+  const current = protection.value
+  protection.value = undefined
+  if (current) void api.closeUnlock(current.noteId, current.unlock).catch(() => {})
 }
 
 function editorReady() {
@@ -140,12 +159,14 @@ function reveal(id?: string) {
   }
 }
 
-async function loadView(next: Scope, preferred?: string, focus = false) {
+async function loadView(next: Scope, preferred?: string, focus = false, initialTree?: Notebook[]) {
+  const notebooks = initialTree ?? await api.notebooks()
   let rows: NoteSummary[] = []
   if (next.kind === 'trash') trashItems.value = await api.trash()
   else rows = await api.notes(next, sort.value)
   const selected = preferred && rows.some(row => row.id === preferred) ? await api.note(preferred) : null
   scope.value = next
+  tree.value = notebooks
   notes.value = rows
   reveal(next.kind === 'notebook' ? next.id : undefined)
   selectEditor(selected, focus)
@@ -166,7 +187,7 @@ async function init() {
       : { kind: virtualViews.find(view => view.kind === query.get('view'))?.kind ?? 'all' }
     // Open the list even when a bookmarked note can no longer be loaded.
     const preferred = query.get('note')
-    await loadView(next)
+    await loadView(next, undefined, false, tree.value)
     initialized.value = true
     if (preferred && notes.value.some(row => row.id === preferred)) await openNote(preferred)
     else if (!bookId && !query.has('view')) pane.value = 'tree'
@@ -190,6 +211,9 @@ async function run(task: Task, kind: 'command' | 'save' = 'command') {
 }
 
 function reportError(cause: unknown) {
+  if (cause instanceof ApiError && cause.code === 'note_locked' && note.value?.encrypted) {
+    unlockExpired.value = true
+  }
   if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
     emit('sessionExpired')
   } else {
@@ -204,9 +228,9 @@ function repairIndex() {
   void run(async () => {
     await api.rebuildSearch()
     const current = note.value
-    if (current && hasDraft()) {
+    if (current && !current.encrypted && hasDraft()) {
       const latest = await api.note(current.id)
-      if (editor.value?.draft()?.content === latest.content) {
+      if (typeof latest.content === 'string' && editor.value?.draft()?.content === latest.content) {
         note.value = latest
         editor.value?.saved(latest.content)
         saveState.value = 'idle'
@@ -329,8 +353,10 @@ async function saveCurrent() {
 }
 
 async function submitDraft(current: Note, content: string) {
+  const generation = editorKey.value
   try {
-    const metadata = await api.saveNote(current.id, content, current.revision)
+    const metadata = await api.saveNote(current.id, content, current.revision, protection.value?.unlock)
+    if (generation !== editorKey.value) return
     note.value = { ...metadata, content }
     editor.value?.saved(content)
     notes.value = notes.value.map(row => row.id === metadata.id ? metadata : row)
@@ -338,7 +364,9 @@ async function submitDraft(current: Note, content: string) {
     saveState.value = 'idle'
     refreshSearch()
   } catch (cause) {
-    saveState.value = cause instanceof ApiError && cause.status === 409 ? 'conflict' : 'failed'
+    if (generation === editorKey.value) {
+      saveState.value = cause instanceof ApiError && cause.status === 409 ? 'conflict' : 'failed'
+    }
     throw cause
   }
 }
@@ -381,8 +409,23 @@ function selectScope(next: Scope) {
 function searchLibrary() {
   submitQuery()
   if (searchQuery.value) {
+    if (matchMedia('(max-width: 900px)').matches) {
+      showNoteList()
+      searchField.value?.blur()
+    } else {
+      pane.value = 'list'
+    }
+  }
+}
+
+function showNoteList() {
+  if (protection.value) {
+    transition(async () => {
+      lockCurrentNote()
+      pane.value = 'list'
+    })
+  } else {
     pane.value = 'list'
-    if (matchMedia('(max-width: 900px)').matches) searchField.value?.blur()
   }
 }
 
@@ -427,7 +470,7 @@ function submitCommand() {
 
 function keepDraft() {
   const current = note.value
-  if (!current || !hasDraft()) return
+  if (!current || current.encrypted || !hasDraft()) return
   begin({
     title: '保留草稿为新笔记',
     name: { label: '笔记标题', value: Array.from(current.title).slice(0, 38).join('') + ' (冲突副本)' },
@@ -447,7 +490,6 @@ function newBook() {
     destination: { label: '上级目录', value: currentBookId.value ?? '', choices: [rootOption, ...bookOptions.value] },
     async run(name, parent) {
       const created = await api.createNotebook(name, parent || null)
-      tree.value = await api.notebooks()
       await loadView({ kind: 'notebook', id: created.id })
     },
   })
@@ -470,7 +512,6 @@ function manageBook(book: Notebook) {
   const excluded = new Set([book.id, ...flatten(book.children).map(item => item.book.id)])
   async function update(fields: { name: string } | { parent_id: string | null }) {
     await api.updateNotebook(book.id, fields)
-    tree.value = await api.notebooks()
     await loadView({ kind: 'notebook', id: book.id }, note.value?.id)
   }
 
@@ -500,7 +541,6 @@ function manageBook(book: Notebook) {
           title: '删除笔记本', warning: '将「' + book.name + '」及其中的笔记和子笔记本移入回收站。',
           async run() {
             await api.deleteNotebook(book.id)
-            tree.value = await api.notebooks()
             const remaining = excluded.has(currentBookId.value ?? '') ? { kind: 'all' as const } : scope.value
             await loadView(remaining, note.value?.id)
           },
@@ -523,7 +563,21 @@ function manageNote(row: NoteSummary) {
           run: title => renameNote(row.id, title),
         }),
       },
-      { label: '导出 Markdown', run: () => download({ note_id: row.id }) },
+      {
+        label: row.encrypted ? '取消加密' : '加密笔记',
+        run: () => {
+          menu.value = null
+          if (note.value?.id === row.id) {
+            askPassword(row.id, row.encrypted ? 'disable' : 'enable')
+          } else {
+            transition(async () => {
+              await openNote(row.id, !!searchQuery.value)
+              askPassword(row.id, row.encrypted ? 'disable' : 'enable')
+            })
+          }
+        },
+      },
+      { label: '导出 Markdown', run: () => exportNote(row) },
       {
         label: '移动笔记',
         run: () => begin({
@@ -535,7 +589,7 @@ function manageNote(row: NoteSummary) {
           },
         }),
       },
-      {
+      ...(!row.encrypted ? [{
         label: '复制笔记',
         run() {
           menu.value = null
@@ -544,7 +598,7 @@ function manageNote(row: NoteSummary) {
             await loadView({ kind: 'notebook', id: copy.notebook_id }, copy.id)
           })
         },
-      },
+      }] : []),
       {
         label: '删除笔记', danger: true,
         run: () => begin({
@@ -557,6 +611,51 @@ function manageNote(row: NoteSummary) {
       },
     ],
   }
+}
+
+function askPassword(id: string, mode: 'enable' | 'unlock' | 'disable') {
+  passwordError.value = ''
+  passwordDialog.value = { id, mode }
+}
+
+function submitPassword(password: string, confirmation: string) {
+  const dialog = passwordDialog.value
+  if (!dialog || note.value?.id !== dialog.id) return
+  passwordError.value = ''
+  void run(async () => {
+    try {
+      if (dialog.mode === 'unlock') {
+        const result = await api.unlockNote(dialog.id, password)
+        const current = note.value!
+        if (hasDraft()) {
+          closeUnlock()
+          protection.value = { noteId: dialog.id, unlock: result.unlock }
+          saveState.value = current.revision === result.note.revision ? 'idle' : 'conflict'
+        } else {
+          selectEditor(result.note, true)
+          protection.value = { noteId: dialog.id, unlock: result.unlock }
+        }
+        unlockExpired.value = false
+        passwordDialog.value = null
+        return
+      }
+
+      await saveAll()
+      const current = note.value!
+      const updated = dialog.mode === 'enable'
+        ? await api.enableEncryption(dialog.id, current.revision, password, confirmation)
+        : await api.disableEncryption(dialog.id, current.revision, password)
+      selectEditor(updated)
+      const { content: _content, ...summary } = updated
+      notes.value = notes.value.map(row => row.id === updated.id ? summary : row)
+      if (updated.encrypted) searchResults.value = searchResults.value.filter(row => row.id !== updated.id)
+      refreshSearch()
+      notice.value = updated.encrypted ? '笔记已加密。' : '已取消加密。'
+    } catch (cause) {
+      if (cause instanceof ApiError && [401, 403, 423].includes(cause.status)) throw cause
+      passwordError.value = errorMessage(cause)
+    }
+  })
 }
 
 async function renameNote(id: string, title: string) {
@@ -624,7 +723,6 @@ function restoreItem(item: TrashEntry) {
     destination: { label: '恢复位置', value: original?.value ?? choices[0].value, choices },
     async run(name, destination) {
       await api.restoreTrash(item.id, name, destination || null)
-      tree.value = await api.notebooks()
       await loadView({ kind: 'trash' })
       notice.value = '已恢复「' + name + '」。'
     },
@@ -646,7 +744,6 @@ function importFiles(files: File[], paths: string[], name: string, parent: strin
   importOpen.value = false
   transition(async () => {
     const imported = await api.importMarkdown(files, paths, name, parent)
-    tree.value = await api.notebooks()
     clearSearch()
     await loadView({ kind: 'notebook', id: imported.notebook_id })
     notice.value = '已导入 ' + imported.notes + ' 篇笔记、' + imported.attachments + ' 个附件。'
@@ -655,11 +752,64 @@ function importFiles(files: File[], paths: string[], name: string, parent: strin
 
 function download(target: { note_id?: string; notebook_id?: string } = {}) {
   menu.value = null
-  void run(() => api.downloadMarkdown(target))
+  void run(async () => {
+    const skipped = await api.downloadMarkdown(target)
+    if (skipped) notice.value = `导出已跳过 ${skipped} 篇加密笔记。`
+  })
+}
+
+function exportNote(row: NoteSummary) {
+  if (!row.encrypted) return download({ note_id: row.id })
+
+  const access = protection.value
+  if (access?.noteId !== row.id) {
+    menu.value = null
+    if (note.value?.id !== row.id) transition(() => openNote(row.id, !!searchQuery.value))
+    notice.value = '请在编辑区解锁，再通过笔记菜单导出。'
+    return
+  }
+
+  begin({
+    title: '导出明文',
+    warning: '导出文件内的正文和附件可直接读取。确定导出这篇笔记？',
+    confirm: '导出明文',
+    preservesDraft: true,
+    async run() {
+      await saveAll()
+      await api.downloadMarkdown({ note_id: row.id }, access.unlock)
+    },
+  })
 }
 
 function signOut() {
   transition(async () => { await api.logout(); emit('signedOut') })
+}
+
+function showLoginPassword() {
+  settingsOpen.value = false
+  loginPasswordError.value = ''
+  loginPasswordOpen.value = true
+}
+
+function changeLoginPassword(current: string, password: string, confirmation: string) {
+  loginPasswordError.value = ''
+  void run(async () => {
+    try {
+      if (protection.value) await saveAll()
+      await api.changePassword(current, password, confirmation)
+      lockCurrentNote()
+      loginPasswordOpen.value = false
+      notice.value = '登录密码已更新。'
+    } catch (cause) {
+      if (cause instanceof ApiError && [401, 403].includes(cause.status)) throw cause
+      if (cause instanceof ApiError && cause.code === 'note_locked') {
+        loginPasswordOpen.value = false
+        reportError(cause)
+        return
+      }
+      loginPasswordError.value = errorMessage(cause)
+    }
+  })
 }
 
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -668,9 +818,16 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = true
 }
 
+function lockCurrentNote() {
+  if (!protection.value || !note.value) return
+  const { content: _content, ...locked } = note.value
+  selectEditor(locked)
+}
+
 function saveShortcut(event: KeyboardEvent) {
   if (event.key.toLowerCase() !== 's' || !(event.ctrlKey || event.metaKey) ||
-      !note.value || menu.value || command.value || pending.value || settingsOpen.value || importOpen.value) return
+      !note.value || menu.value || command.value || pending.value || passwordDialog.value || settingsOpen.value ||
+      loginPasswordOpen.value || importOpen.value) return
   event.preventDefault()
   event.stopPropagation()
   if (editingTitle.value) void finishTitleEdit(true, true)
@@ -679,14 +836,17 @@ function saveShortcut(event: KeyboardEvent) {
 
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('pagehide', lockCurrentNote)
   window.addEventListener('online', networkChanged)
   window.addEventListener('offline', networkChanged)
   void init()
 })
 onUnmounted(() => {
   closed = true
+  closeUnlock()
   cancelSaveTimer()
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('pagehide', lockCurrentNote)
   window.removeEventListener('online', networkChanged)
   window.removeEventListener('offline', networkChanged)
 })
@@ -843,7 +1003,7 @@ function keyboardResize(event: KeyboardEvent, column: number) {
             <button type="button" :class="{ selected: note?.id === item.id }" :aria-label="'打开笔记 ' + item.title"
               :aria-current="note?.id === item.id ? 'true' : undefined" @click="selectNote(item.id)">
               <span class="note-list-title"><span v-if="item.favorite" class="favorite-mark" aria-label="已收藏">★ </span>{{ item.title }}</span>
-              <span class="note-excerpt">{{ item.excerpt || '空白笔记' }}</span>
+              <span class="note-excerpt">{{ item.encrypted ? '加密笔记' : item.excerpt || '空白笔记' }}</span>
               <span class="note-list-meta">
                 <span v-if="searchQuery" class="note-location" :title="searchLocation.get(item.id)">{{ searchLocation.get(item.id) }}</span>
                 <time :datetime="item.updated_at">{{ dateFormat.format(new Date(item.updated_at)) }}</time>
@@ -861,7 +1021,7 @@ function keyboardResize(event: KeyboardEvent, column: number) {
 
       <section class="editor-panel panel" aria-label="正文编辑区">
         <header v-if="note" class="editor-header" :inert="!!busy || uploading">
-          <button class="button mobile-back" type="button" @click="pane = 'list'">‹ 笔记</button>
+          <button class="button mobile-back" type="button" @click="showNoteList">‹ 笔记</button>
           <div class="editor-title">
             <div class="editor-location" :title="noteBookLabel">{{ noteBookLabel }}</div>
             <h1>
@@ -872,8 +1032,10 @@ function keyboardResize(event: KeyboardEvent, column: number) {
             </h1>
           </div>
           <div class="editor-actions">
+            <button v-if="note.encrypted && protection && unlockExpired" class="button" type="button"
+              @click="askPassword(note.id, 'unlock')">解锁笔记</button>
             <button v-if="saveState === 'conflict'" class="button" type="button" @click="transition(() => openNote(note!.id))">重新载入</button>
-            <button v-if="saveState === 'conflict' && dirty" class="button primary" type="button" @click="keepDraft">另存为新笔记</button>
+            <button v-if="saveState === 'conflict' && dirty && !note.encrypted" class="button primary" type="button" @click="keepDraft">另存为新笔记</button>
             <button v-else class="button primary" type="button" title="Ctrl+S / ⌘S"
               :disabled="!ready || !dirty || saveState === 'saving' || uploading"
               @click="run(saveAll, 'save')">{{ saveState === 'failed' ? '重试保存' : '保存' }}</button>
@@ -882,8 +1044,13 @@ function keyboardResize(event: KeyboardEvent, column: number) {
             <button class="icon-button" type="button" aria-label="笔记操作" @click="manageNote(note)">⋯</button>
           </div>
         </header>
-        <div v-if="note" class="editor-body" :inert="busy === 'command'">
-          <MarkdownEditor :key="editorKey" ref="editor" :content="note.content" :relative-path="note.relative_path"
+        <div v-if="note && noteLocked" class="editor-empty">
+          <h2>这篇笔记已加密</h2>
+          <button type="button" class="button primary" @click="askPassword(note.id, 'unlock')">解锁笔记</button>
+        </div>
+        <div v-else-if="note" class="editor-body" :inert="busy === 'command'">
+          <MarkdownEditor :key="editorKey" ref="editor" :content="note.content ?? ''" :relative-path="note.relative_path"
+            :protection="protection"
             @ready="editorReady" @change="onEditorChange" @uploading="onUpload" @upload-error="reportError" />
         </div>
         <div v-else class="editor-empty">
@@ -895,7 +1062,9 @@ function keyboardResize(event: KeyboardEvent, column: number) {
       </section>
     </div>
 
-    <DialogShell v-if="pending" key="draft" title="有未保存的修改" @close="cancelTransition">
+    <NotePasswordDialog v-if="passwordDialog" :key="passwordDialog.mode + passwordDialog.id" :mode="passwordDialog.mode"
+      :busy="!!busy" :error="passwordError" @close="passwordDialog = null" @submit="submitPassword" />
+    <DialogShell v-else-if="pending" key="draft" title="有未保存的修改" @close="cancelTransition">
       <p>在继续前，选择如何处理当前笔记的修改。</p>
       <div class="dialog-actions">
         <button class="button" autofocus @click="cancelTransition">继续编辑</button>
@@ -916,8 +1085,8 @@ function keyboardResize(event: KeyboardEvent, column: number) {
         </label>
         <div class="dialog-actions">
           <button class="button" type="button" :autofocus="!!command.warning" @click="command = null">取消</button>
-          <button class="button" :class="command.warning ? 'danger' : 'primary'"
-            :disabled="!!command.name && !commandName.trim()">{{ command.warning ? '确认删除' : '确定' }}</button>
+          <button class="button" :class="command.warning && !command.confirm ? 'danger' : 'primary'"
+            :disabled="!!command.name && !commandName.trim()">{{ command.confirm ?? (command.warning ? '确认删除' : '确定') }}</button>
         </div>
       </form>
     </DialogShell>
@@ -927,7 +1096,9 @@ function keyboardResize(event: KeyboardEvent, column: number) {
           :class="{ danger: action.danger }" @click="action.run">{{ action.label }}</button>
       </div>
     </DialogShell>
-    <SettingsDialog v-else-if="settingsOpen" @close="settingsOpen = false" />
+    <ChangePasswordDialog v-else-if="loginPasswordOpen" :busy="!!busy || uploading" :error="loginPasswordError"
+      @close="loginPasswordOpen = false" @submit="changeLoginPassword" />
+    <SettingsDialog v-else-if="settingsOpen" @close="settingsOpen = false" @change-password="showLoginPassword" />
     <ImportDialog v-else-if="importOpen" :choices="bookOptions" :current="currentBookId"
       @close="importOpen = false" @submit="importFiles" />
   </main>

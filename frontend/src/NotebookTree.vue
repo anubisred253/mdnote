@@ -16,8 +16,10 @@ defineEmits<{ select: [book: Notebook]; toggle: [id: string]; manage: [book: Not
         </button>
         <span v-else class="tree-spacer"></span>
         <button class="tree-label" type="button" :aria-current="activeId === book.id ? 'true' : undefined"
-          :title="book.name" @click="$emit('select', book)">
-          <span class="folder-mark" aria-hidden="true"></span><span class="tree-name">{{ book.name }}</span>
+          :aria-label="book.name" :aria-description="book.note_count + ' 篇笔记'"
+          :title="book.name + '（' + book.note_count + '）'" @click="$emit('select', book)">
+          <span class="folder-mark" aria-hidden="true"></span>
+          <span class="tree-title"><span class="tree-name">{{ book.name }}</span><span class="tree-count" aria-hidden="true">（{{ book.note_count }}）</span></span>
         </button>
         <button class="tree-menu icon-button" type="button" :aria-label="book.name + ' 的笔记本操作'"
           @click="$emit('manage', book)">⋯</button>

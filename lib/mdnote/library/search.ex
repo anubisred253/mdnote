@@ -112,6 +112,9 @@ defmodule MDNote.Library.Search do
   defp continue(:ok), do: {:cont, :ok}
   defp continue({:error, _} = error), do: {:halt, error}
 
+  defp project_note(_root, %{key_envelope: envelope} = note, _mode) when is_binary(envelope),
+    do: write_entry(note, fold(note.title), "", true)
+
   defp project_note(root, note, mode) do
     title = fold(note.title)
 
@@ -166,13 +169,15 @@ defmodule MDNote.Library.Search do
           [entry],
           ^previous and
             (fragment("instr(?, ?) > 0", entry.title_folded, ^term) or
-               fragment("instr(?, ?) > 0", entry.body_folded, ^term))
+               (is_nil(as(:note).key_envelope) and
+                  fragment("instr(?, ?) > 0", entry.body_folded, ^term)))
         )
       end)
 
     Repo.all(
       from entry in Entry,
         join: note in Note,
+        as: :note,
         on: note.id == entry.note_id,
         join: notebook in Notebook,
         on: notebook.id == note.notebook_id,
@@ -189,7 +194,9 @@ defmodule MDNote.Library.Search do
           notebook_id: note.notebook_id,
           notebook_path: notebook.relative_path,
           relative_path: note.relative_path,
-          excerpt: note.excerpt,
+          excerpt:
+            fragment("CASE WHEN ? IS NULL THEN ? ELSE '' END", note.key_envelope, note.excerpt),
+          encrypted: not is_nil(note.key_envelope),
           revision: note.revision,
           favorite: note.favorite,
           updated_at: note.updated_at

@@ -8,6 +8,8 @@ const suite = process.env.MDNOTE_E2E_SUITE
 export default defineConfig({
   testDir: './tests',
   testMatch: suite === 'stability' ? '**/stage4.spec.ts'
+    : suite === 'encryption' ? '**/encryption.spec.ts'
+    : suite === 'account' ? '**/account.spec.ts'
     : suite === 'management' ? '**/stage6.spec.ts'
     : suite === 'editing' ? '**/stage3.spec.ts'
       : suite === 'regression' ? '**/stage[02].spec.ts' : undefined,

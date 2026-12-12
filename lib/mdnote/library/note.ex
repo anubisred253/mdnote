@@ -13,6 +13,7 @@ defmodule MDNote.Library.Note do
     field :revision, :integer
     field :content_hash, :string
     field :favorite, :boolean, default: false
+    field :key_envelope, :string, redact: true
     timestamps()
   end
 end

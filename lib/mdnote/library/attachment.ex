@@ -10,6 +10,7 @@ defmodule MDNote.Library.Attachment do
     field :mime_type, :string
     field :size, :integer
     field :content_hash, :string
+    field :private_note_id, :binary_id
     timestamps()
   end
 end

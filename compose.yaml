@@ -1,6 +1,6 @@
 services:
   mdnote:
-    image: ${MDNOTE_IMAGE:-mdnote:0.2.0}
+    image: ${MDNOTE_IMAGE:-mdnote:0.2.3}
     pull_policy: never
     platform: linux/amd64
     init: true

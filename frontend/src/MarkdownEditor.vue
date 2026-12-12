@@ -5,7 +5,11 @@ import Vditor from 'vditor'
 import 'vditor/dist/index.css'
 import { api } from './api'
 
-const props = defineProps<{ content: string; relativePath: string }>()
+const props = defineProps<{
+  content: string
+  relativePath: string
+  protection?: { noteId: string; unlock: string }
+}>()
 const emit = defineEmits<{
   ready: []
   change: [dirty: boolean]
@@ -127,7 +131,7 @@ async function uploadFiles(files: File[]) {
   try {
     const prefix = '../'.repeat(props.relativePath.split('/').length - 1)
     for (const file of files) {
-      const attachment = await api.uploadAttachment(file)
+      const attachment = await api.uploadAttachment(file, props.protection)
       const label = attachment.original_name
         .replaceAll('&', '&amp;')
         .replace(/[\\[\]<>*_~!]/g, '\\$&')
@@ -159,7 +163,7 @@ async function uploadFiles(files: File[]) {
 onMounted(() => {
   if (!host.value) return
   base = document.createElement('base')
-  base.href = '/library/' + props.relativePath.split('/').map(encodeURIComponent).join('/')
+  updateBase()
   document.head.append(base)
   const instance = new Vditor(host.value, {
     value: props.content, cdn: location.origin + '/vditor', lang: 'zh_CN', mode: 'ir',
@@ -193,6 +197,13 @@ function applyTheme() {
   editor?.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light', dark ? 'github-dark' : 'github')
 }
 watch(darkTheme, () => { if (baseline !== undefined) applyTheme() })
+watch(() => props.protection?.unlock, updateBase)
+
+function updateBase() {
+  if (!base) return
+  const directory = props.protection ? '/library/private/' + props.protection.unlock + '/' : '/library/'
+  base.href = directory + props.relativePath.split('/').map(encodeURIComponent).join('/')
+}
 
 onUnmounted(() => {
   // During the initial script load, the after callback destroys the detached instance.

@@ -19,11 +19,36 @@ defmodule MDNote.Library.Trash do
   import Ecto.Query
   alias MDNote.Library
   alias MDNote.Library.{AttachmentLinks, Journal, Notebook, Paths}
+  alias MDNote.Library.{NoteGrants, ProtectedNotes}
   alias MDNote.Library.Trash.Entry
   alias MDNote.Repo
 
   @book_fields ~w(id name parent_id relative_path inserted_at)a
-  @note_fields ~w(id title notebook_id relative_path inserted_at revision content_hash favorite)a
+  @note_fields ~w(id title notebook_id relative_path inserted_at revision content_hash favorite key_envelope)a
+
+  def referenced_assets(_root, []), do: {:ok, MapSet.new()}
+
+  def referenced_assets(root, ids) do
+    pending = MapSet.new(ids)
+
+    notes =
+      for entry <- Repo.all(Entry),
+          note <- entry.manifest["notes"],
+          is_nil(note["key_envelope"]),
+          do: {entry, note}
+
+    Enum.reduce_while(notes, {:ok, MapSet.new()}, fn {entry, note}, {:ok, shared} ->
+      stored = relocated(note["relative_path"], entry.original_path, Paths.trash(entry.id))
+
+      with {:ok, bytes} <- Paths.read_note(root, stored, note["content_hash"]),
+           {:ok, refs} <- AttachmentLinks.references(bytes, note["relative_path"]) do
+        shared = MapSet.union(shared, MapSet.intersection(pending, MapSet.new(refs)))
+        if shared == pending, do: {:halt, {:ok, shared}}, else: {:cont, {:ok, shared}}
+      else
+        error -> {:halt, error}
+      end
+    end)
+  end
 
   def list do
     entries =
@@ -92,12 +117,16 @@ defmodule MDNote.Library.Trash do
           fingerprint: expected
         })
 
-      Journal.run(
-        root,
-        id,
-        Journal.transfer("move", source, Paths.trash(id), expected, expected),
-        [entry | notes ++ books]
-      )
+      with :ok <-
+             Journal.run(
+               root,
+               id,
+               Journal.transfer("move", source, Paths.trash(id), expected, expected),
+               [entry | notes ++ books]
+             ) do
+        Enum.each(manifest["notes"], &NoteGrants.revoke_note(&1["id"]))
+        :ok
+      end
     end
   end
 
@@ -191,10 +220,17 @@ defmodule MDNote.Library.Trash do
     end)
   end
 
+  defp restore_note(_root, %{"key_envelope" => envelope} = note, _stored, _path)
+       when is_binary(envelope) do
+    refs = Enum.map(ProtectedNotes.owned_assets(note["id"]), & &1.id)
+    {:ok, [], %{key_envelope: envelope, content_hash: note["content_hash"], excerpt: ""}, refs}
+  end
+
   defp restore_note(root, note, stored, path) do
     with {:ok, original} <- Paths.read_note(root, stored, note["content_hash"]),
          {:ok, body} <- AttachmentLinks.rebase(original, note["relative_path"], path),
-         {:ok, refs} <- AttachmentLinks.references(body, path) do
+         {:ok, refs} <- AttachmentLinks.references(body, path),
+         :ok <- ProtectedNotes.allow_plain_refs(refs) do
       attrs = Library.contents(body)
 
       if body == original do
@@ -251,8 +287,30 @@ defmodule MDNote.Library.Trash do
           )
         end
 
-      Journal.run(root, Ecto.UUID.generate(), Journal.steps(removals), [
-        Journal.mutation("delete", "trash", entry.id)
+      assets =
+        for note <- entry.manifest["notes"],
+            is_binary(note["key_envelope"]),
+            asset <- ProtectedNotes.owned_assets(note["id"]),
+            do: asset
+
+      asset_steps =
+        for asset <- assets do
+          fingerprint = Paths.file_fingerprint(asset.content_hash)
+
+          Journal.transfer(
+            "park",
+            asset.relative_path,
+            Paths.quarantine(Ecto.UUID.generate()),
+            fingerprint,
+            fingerprint
+          )
+        end
+
+      mutations =
+        for asset <- assets, do: Journal.mutation("delete", "attachment", asset.id)
+
+      Journal.run(root, Ecto.UUID.generate(), Journal.steps(removals ++ asset_steps), [
+        Journal.mutation("delete", "trash", entry.id) | mutations
       ])
     end
   end

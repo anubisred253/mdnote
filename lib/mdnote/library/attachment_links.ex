@@ -44,7 +44,7 @@ defmodule MDNote.Library.AttachmentLinks do
       remap(
         body,
         fn url ->
-          case asset(url, old) do
+          case if(String.starts_with?(url, old), do: asset(url, old)) do
             {_id, path} -> new <> path
             nil -> nil
           end
@@ -52,6 +52,32 @@ defmodule MDNote.Library.AttachmentLinks do
         fn html -> String.contains?(html, old <> "attachments/") end
       )
     end
+  end
+
+  def replace_assets(body, path, replacements) do
+    prefix = prefix(path)
+
+    remap(
+      body,
+      fn url ->
+        case asset(url, prefix) do
+          {id, old_path} ->
+            case replacements[id] do
+              nil ->
+                nil
+
+              replacement ->
+                filename = hd(String.split(old_path, ["?", "#"], parts: 2))
+                suffix = String.replace_prefix(old_path, filename, "")
+                prefix <> replacement <> suffix
+            end
+
+          nil ->
+            nil
+        end
+      end,
+      fn html -> String.contains?(html, "attachments/") end
+    )
   end
 
   def remap(body, destination, html_conflict \\ fn _ -> false end) do
@@ -92,10 +118,24 @@ defmodule MDNote.Library.AttachmentLinks do
     end)
   end
 
+  defp asset("/api/attachments/" <> origin, _) do
+    [id | _] = String.split(origin, ["?", "#"], parts: 2)
+
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> {uuid, "attachments/" <> origin}
+      :error -> nil
+    end
+  end
+
+  defp asset("/library/" <> path, _), do: relative_asset(path)
+
   defp asset(url, prefix) do
-    with true <- String.starts_with?(url, prefix),
-         path = String.replace_prefix(url, prefix, ""),
-         [filename | _] <- String.split(path, ["?", "#"], parts: 2),
+    if String.starts_with?(url, prefix),
+      do: relative_asset(String.replace_prefix(url, prefix, ""))
+  end
+
+  defp relative_asset(path) do
+    with [filename | _] <- String.split(path, ["?", "#"], parts: 2),
          [_, id] <- Regex.run(@asset, filename) do
       {id, path}
     else

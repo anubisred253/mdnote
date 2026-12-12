@@ -97,6 +97,46 @@ defmodule MDNoteWeb.CoreAPITest do
     assert String.to_integer(retry) in 1..60
   end
 
+  test "changes the login password after verifying it and rotates the active session",
+       %{client: client} do
+    {session, token} = authenticated(client)
+    {other, _} = authenticated(client)
+    url = "/api/session/password"
+    new = "fresh account passphrase"
+    body = %{"current_password" => @password, "new_password" => new, "confirmation" => new}
+
+    assert request(client, :put, url, body) |> json_response(401)
+    assert_error_sent 403, fn -> request(session, :put, url, body) end
+
+    assert %{"error" => "wrong_current_password"} =
+             request(session, :put, url, %{body | "current_password" => "wrong"}, token)
+             |> json_response(422)
+
+    assert %{"error" => "password_mismatch"} =
+             request(session, :put, url, %{body | "confirmation" => "different"}, token)
+             |> json_response(422)
+
+    updated = request(session, :put, url, body, token)
+
+    assert %{"csrf_token" => rotated, "user" => %{"username" => @username}} =
+             json_response(updated, 200)
+
+    assert token != rotated
+    assert session |> recycle() |> get("/api/notebooks") |> json_response(401)
+    assert other |> recycle() |> get("/api/notebooks") |> json_response(401)
+
+    assert %{"notebooks" => []} =
+             updated |> recycle() |> get("/api/notebooks") |> json_response(200)
+
+    assert {:error, :invalid_credentials} = Accounts.authenticate(@username, @password)
+    assert {:ok, %User{password_hash: hash}} = Accounts.authenticate(@username, new)
+    assert Password.verify(new, hash)
+
+    assert %{"notebook" => %{"name" => "密码变更后创建"}} =
+             request(updated, :post, "/api/notebooks", %{"name" => "密码变更后创建"}, rotated)
+             |> json_response(201)
+  end
+
   test "creates and edits real Markdown through authenticated HTTP routes", %{
     client: client,
     root: root

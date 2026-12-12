@@ -13,6 +13,7 @@ defmodule MDNote.Library do
     Note,
     Notebook,
     Paths,
+    ProtectedNotes,
     Search,
     Server,
     Transfer,
@@ -43,7 +44,10 @@ defmodule MDNote.Library do
   def list_notes(params), do: Server.run(:list_notes, [params])
   def create_note(params), do: Server.run(:create_note, [params])
   def get_note(id), do: Server.run(:get_note, [id])
-  def save_note(id, params), do: Server.run(:save_note, [id, params])
+  def save_note(id, params, access \\ nil), do: Server.run(:save_note, [id, params, access])
+  def enable_encryption(id, params), do: Server.run(:enable_encryption, [id, params])
+  def disable_encryption(id, params), do: Server.run(:disable_encryption, [id, params])
+  def unlock_note(id, password, session), do: Server.run(:unlock_note, [id, password, session])
   def update_note(id, params), do: Server.run(:update_note, [id, params])
   def copy_note(id, params), do: Server.run(:copy_note, [id, params])
   def delete_note(id), do: Server.run(:delete_note, [id])
@@ -52,7 +56,7 @@ defmodule MDNote.Library do
   def restore_trash(id, params), do: Server.run(:restore_trash, [id, params])
   def purge_trash(id), do: Server.run(:purge_trash, [id])
   def import_markdown(params), do: Server.run(:import_markdown, [params])
-  def export_markdown(params), do: Server.run(:export_markdown, [params])
+  def export_markdown(params, access \\ nil), do: Server.run(:export_markdown, [params, access])
   def search(params), do: Server.run(:search, [params])
   def rebuild_search, do: Server.run(:rebuild_search, [])
 
@@ -63,10 +67,17 @@ defmodule MDNote.Library do
   def perform(root, :restore_trash, [id, params]), do: Trash.restore(root, id, params)
   def perform(root, :purge_trash, [id]), do: Trash.purge(root, id)
   def perform(root, :import_markdown, [params]), do: Transfer.import_markdown(root, params)
-  def perform(root, :export_markdown, [params]), do: Transfer.export_markdown(root, params)
 
-  def perform(root, :upload_attachment, [name, bytes]), do: Attachments.store(root, name, bytes)
+  def perform(root, :export_markdown, [params, access]),
+    do: Transfer.export_markdown(root, params, access)
+
+  def perform(root, :upload_attachment, [name, bytes, context]),
+    do: Attachments.store(root, name, bytes, context)
+
   def perform(root, :get_attachment, [id, filename]), do: Attachments.read(root, id, filename)
+
+  def perform(root, :get_attachment, [id, filename, access]),
+    do: Attachments.read(root, id, filename, access)
 
   def perform(_root, :list_notebooks, []) do
     groups =
@@ -74,7 +85,12 @@ defmodule MDNote.Library do
       |> Repo.all()
       |> Enum.group_by(& &1.parent_id)
 
-    {:ok, notebook_tree(groups, nil)}
+    counts =
+      from(note in Note, group_by: note.notebook_id, select: {note.notebook_id, count(note.id)})
+      |> Repo.all()
+      |> Map.new()
+
+    {:ok, notebook_tree(groups, counts, nil)}
   end
 
   def perform(root, :create_notebook, [params]) do
@@ -155,18 +171,44 @@ defmodule MDNote.Library do
   end
 
   def perform(root, :get_note, [id]) do
-    with {:ok, note} <- fetch(Note, id),
-         {:ok, body} <- read_note(root, note) do
-      {:ok, Map.put(note_view(note), :content, body)}
+    with {:ok, note} <- fetch(Note, id) do
+      if note.key_envelope,
+        do: {:ok, note_view(note)},
+        else: note_with_content(root, note)
     end
   end
 
-  def perform(root, :save_note, [id, params]) do
+  def perform(root, :unlock_note, [id, password, session]) do
+    with {:ok, note} <- fetch(Note, id),
+         {:ok, body, token} <- ProtectedNotes.unlock(root, note, password, session) do
+      {:ok, %{note: Map.put(note_view(note), :content, body), unlock: token}}
+    end
+  end
+
+  def perform(root, :enable_encryption, [id, params]) do
+    with {:ok, note} <- fetch(Note, id),
+         :ok <- check_revision(note, params["base_revision"]),
+         :ok <- ProtectedNotes.enable(root, note, params["password"], params["confirmation"]) do
+      {:ok, note_view(Repo.get!(Note, note.id))}
+    end
+  end
+
+  def perform(root, :disable_encryption, [id, params]) do
+    with {:ok, note} <- fetch(Note, id),
+         :ok <- check_revision(note, params["base_revision"]),
+         :ok <- ProtectedNotes.disable(root, note, params["password"]) do
+      note_with_content(root, Repo.get!(Note, note.id))
+    end
+  end
+
+  def perform(root, :save_note, [id, params, access]) do
     with {:ok, note} <- fetch(Note, id),
          :ok <- check_revision(note, params["base_revision"]),
          {:ok, body} <- markdown(params["content"]),
-         {:ok, previous} <- read_note(root, note) do
-      if previous == body, do: {:ok, note_view(note)}, else: replace_note(root, note, body)
+         {:ok, previous} <- ProtectedNotes.read(root, note, access) do
+      if previous == body,
+        do: {:ok, note_view(note)},
+        else: replace_note(root, note, body, access)
     end
   end
 
@@ -210,6 +252,7 @@ defmodule MDNote.Library do
 
   def perform(root, :copy_note, [id, params]) do
     with {:ok, source} <- fetch(Note, id),
+         :ok <- can_copy(source),
          {:ok, notebook} <- fetch(Notebook, Map.get(params, "notebook_id", source.notebook_id)),
          {:ok, body} <- read_note(root, source),
          {:ok, title} <- copy_title(root, notebook, source.title, params),
@@ -250,6 +293,7 @@ defmodule MDNote.Library do
 
     with :ok <- available(root, path),
          {:ok, references} <- AttachmentLinks.references(body, path),
+         :ok <- ProtectedNotes.allow_plain_refs(references),
          :ok <- Paths.write_stage(root, staged, body),
          :ok <-
            Journal.run(
@@ -271,13 +315,17 @@ defmodule MDNote.Library do
     end
   end
 
-  defp replace_note(root, note, body) do
+  defp replace_note(root, note, body, access) do
     operation_id = Ecto.UUID.generate()
     staged = Paths.stage(operation_id)
-    attrs = Map.put(contents(body), :revision, note.revision + 1)
 
-    with {:ok, references} <- AttachmentLinks.references(body, note.relative_path),
-         :ok <- Paths.write_stage(root, staged, body),
+    with {:ok, stored, excerpt, references} <- ProtectedNotes.store_body(note, body, access),
+         attrs = %{
+           content_hash: Paths.digest(stored),
+           excerpt: excerpt,
+           revision: note.revision + 1
+         },
+         :ok <- Paths.write_stage(root, staged, stored),
          :ok <-
            Journal.run(
              root,
@@ -359,6 +407,9 @@ defmodule MDNote.Library do
       end
     end)
   end
+
+  defp rebase_note(_root, %{key_envelope: envelope}, _target) when is_binary(envelope),
+    do: {:ok, [], %{}}
 
   defp rebase_note(root, note, target) do
     if length(Path.split(note.relative_path)) == length(Path.split(target)) do
@@ -555,6 +606,12 @@ defmodule MDNote.Library do
 
   defp note_path(notebook, title), do: Path.join(notebook.relative_path, title <> ".md")
   defp read_note(root, note), do: Paths.read_note(root, note.relative_path, note.content_hash)
+  defp can_copy(%{key_envelope: nil}), do: :ok
+  defp can_copy(_), do: {:error, :encrypted_copy}
+
+  defp note_with_content(root, note) do
+    with {:ok, body} <- read_note(root, note), do: {:ok, Map.put(note_view(note), :content, body)}
+  end
 
   @doc false
   def contents(body) do
@@ -564,12 +621,17 @@ defmodule MDNote.Library do
     }
   end
 
-  defp note_view(note), do: Map.take(note, @note_fields)
+  defp note_view(note),
+    do: note |> Map.take(@note_fields) |> Map.put(:encrypted, not is_nil(note.key_envelope))
+
   defp notebook_view(notebook), do: Map.take(notebook, @notebook_fields)
 
-  defp notebook_tree(groups, parent_id) do
+  defp notebook_tree(groups, counts, parent_id) do
     Enum.map(Map.get(groups, parent_id, []), fn notebook ->
-      Map.put(notebook_view(notebook), :children, notebook_tree(groups, notebook.id))
+      notebook
+      |> notebook_view()
+      |> Map.put(:note_count, Map.get(counts, notebook.id, 0))
+      |> Map.put(:children, notebook_tree(groups, counts, notebook.id))
     end)
   end
 end
