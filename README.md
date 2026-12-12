@@ -56,6 +56,8 @@ npm --prefix frontend run test:e2e
 
 ## 构建、群晖部署和备份恢复
 
+版本化镜像、一条命令安装或升级及离线部署包见 [发布与部署说明](docs/release.md)。
+
 生产发布使用单容器 Phoenix Release。开发机通过 `sh scripts/build-image.sh` 构建 `mdnote:0.2.0` 的 `linux/amd64` 镜像，再用 `sh scripts/export-image.sh mdnote:0.2.0 dist/mdnote-0.2.0-linux-amd64.tar` 导出给群晖离线导入。Compose 运行参数见 [.env.example](.env.example)，容器的数据挂载包含 SQLite、Markdown、附件、回收站和恢复日志。
 
 当前发布包和旧库升级流程见 [0.2.0 整体验收](docs/acceptance.md)。群晖初始化、访问地址、版本回退及恢复演练见 [阶段 5 部署和恢复](docs/stage-5.md)。

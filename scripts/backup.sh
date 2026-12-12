@@ -2,8 +2,15 @@
 set -eu
 . "$(dirname -- "$0")/ops-common.sh"
 
+keep_stopped=false
+if [ "${1:-}" = --upgrade-lock-held ]; then
+  shift
+  flock -n 9 || die 'Upgrade lock is missing'
+  keep_stopped=true
+else
+  lock_project
+fi
 [ "$#" = 1 ] || die 'Usage from the Compose directory: sh scripts/backup.sh NEW_ARCHIVE.tar.gz'
-lock_project
 archive_dir=$(CDPATH='' cd -- "$(dirname -- "$1")" && pwd -P)
 archive="$archive_dir/$(basename -- "$1")"
 [ ! -e "$archive" ] || die 'Backup archive already exists'
@@ -21,7 +28,7 @@ temp=$(mktemp "$archive_dir/.mdnote-backup.XXXXXX")
 finish() {
   status=$?
   rm -f -- "$temp" || status=1
-  if [ "$resume" = true ]; then
+  if [ "$resume" = true ] && { [ "$keep_stopped" = false ] || [ "$status" != 0 ]; }; then
     compose start mdnote >&2 || status=1
   fi
   exit "$status"
