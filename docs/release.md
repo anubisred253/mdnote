@@ -36,17 +36,20 @@ sudo sh scripts/mdnote.sh install /opt/mdnote ghcr.io/anubisred253/mdnote:0.2.5 
 
 启用单篇笔记加密时，请通过 HTTPS 访问 MDNote，保护传输中的密码和正文。笔记密码随笔记库独立于登录账户，恢复加密笔记需要原密码。备份完整的数据目录可同时保留密文和恢复所需的元数据。加密前生成的备份可能含明文，通过 Markdown 导出的明文也需要单独保管。
 
-手动备份时，在 **Compose 项目目录**运行部署包中的 `backup.sh`。应用会短暂停机，待归档完成后恢复原运行状态。备份目的目录需已存在，并位于业务数据目录之外。
+标准部署使用项目目录下的 `backups/`。如果群晖项目位于 `/volume1/docker/mdnote`，对应备份目录是 `/volume1/docker/mdnote/backups`。
+
+手动备份时，在 Compose 项目目录运行部署包中的 `backup.sh`。在新安装且尚未升级的项目中，可先创建 `backups/`。应用会短暂停机，归档完成后恢复原运行状态。
 
 ```sh
 cd /opt/mdnote
-sudo sh /path/to/mdnote-deploy/scripts/backup.sh "/path/to/backups/mdnote-$(date +%Y%m%d-%H%M%S).tar.gz"
+sudo install -d -m 0700 backups
+sudo sh /path/to/mdnote-deploy/scripts/backup.sh "./backups/mdnote-$(date +%Y%m%d-%H%M%S).tar.gz"
 ```
 
 同时保存 `.env`、`compose.yaml` 和对应版本的镜像。配置里包含会话签名密钥，应限制访问。
 
 ```sh
-sudo sh /path/to/mdnote-deploy/scripts/restore.sh /path/to/backups/mdnote.tar.gz /opt/mdnote/restored-data
+sudo sh /path/to/mdnote-deploy/scripts/restore.sh /opt/mdnote/backups/mdnote-20261212-120000.tar.gz /opt/mdnote/restored-data
 ```
 
 恢复目标必须是一个尚未存在的目录。自定义容器用户时，执行恢复脚本需同时指定 `MDNOTE_UID` 和 `MDNOTE_GID`。在独立项目和端口验证恢复结果后，再决定是否切换正式项目的数据挂载。需要回退版本时，使用升级前的镜像和配置，将 `MDNOTE_DATA_DIR` 指向恢复目录。
