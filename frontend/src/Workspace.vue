@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { api, ApiError, errorMessage, type Note, type NoteSummary, type Notebook, type Scope, type Sort, type TrashEntry, type User } from './api'
 import DialogShell from './DialogShell.vue'
 import ImportDialog from './ImportDialog.vue'
@@ -41,8 +41,12 @@ const editor = ref<InstanceType<typeof MarkdownEditor>>()
 const editorKey = ref(0)
 const ready = ref(false)
 const dirty = ref(false)
+const editingTitle = ref(false)
+const titleDraft = ref('')
+const titleInput = ref<HTMLInputElement>()
+const titleButton = ref<HTMLButtonElement>()
 const focusOnReady = ref(false)
-const busy = ref(false)
+const busy = ref<'command' | 'save' | null>(null)
 const initialized = ref(false)
 const pane = ref<'tree' | 'list' | 'editor'>('tree')
 const error = ref('')
@@ -113,6 +117,7 @@ function writeRoute() {
 
 function selectEditor(selected: Note | null, focus = false) {
   resetSaveClock()
+  editingTitle.value = false
   note.value = selected
   ready.value = false
   dirty.value = false
@@ -168,18 +173,18 @@ async function init() {
   })
 }
 
-async function run(task: Task) {
+async function run(task: Task, kind: 'command' | 'save' = 'command') {
   if (busy.value) return
   error.value = ''
   notice.value = ''
   needsIndexRepair.value = false
-  busy.value = true
+  busy.value = kind
   try {
     await task()
   } catch (cause) {
     reportError(cause)
   } finally {
-    busy.value = false
+    busy.value = null
     scheduleSave()
   }
 }
@@ -515,10 +520,7 @@ function manageNote(row: NoteSummary) {
         label: '重命名笔记',
         run: () => begin({
           title: '重命名笔记', name: { label: '笔记标题', value: row.title },
-          async run(title) {
-            await api.updateNote(row.id, { title })
-            await loadView(scope.value, row.id)
-          },
+          run: title => renameNote(row.id, title),
         }),
       },
       { label: '导出 Markdown', run: () => download({ note_id: row.id }) },
@@ -555,6 +557,45 @@ function manageNote(row: NoteSummary) {
       },
     ],
   }
+}
+
+async function renameNote(id: string, title: string) {
+  await api.updateNote(id, { title })
+  await loadView(scope.value, id)
+}
+
+async function editTitle() {
+  if (!note.value || busy.value || uploading.value) return
+  titleDraft.value = note.value.title
+  editingTitle.value = true
+  await nextTick()
+  titleInput.value?.focus()
+  titleInput.value?.select()
+}
+
+async function finishTitleEdit(save: boolean, restoreFocus = false) {
+  if (!editingTitle.value) return
+  const current = note.value
+  const title = titleDraft.value.trim()
+  editingTitle.value = false
+
+  if (save && current && title && title !== current.title) {
+    await run(async () => {
+      await saveAll()
+      await renameNote(current.id, title)
+    })
+  }
+
+  if (restoreFocus) {
+    await nextTick()
+    if (document.activeElement === document.body && note.value?.id === current?.id) titleButton.value?.focus()
+  }
+}
+
+function titleKeydown(event: KeyboardEvent) {
+  if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+  event.preventDefault()
+  void finishTitleEdit(event.key === 'Enter', true)
 }
 
 function toggleFavorite(row: NoteSummary) {
@@ -632,7 +673,8 @@ function saveShortcut(event: KeyboardEvent) {
       !note.value || menu.value || command.value || pending.value || settingsOpen.value || importOpen.value) return
   event.preventDefault()
   event.stopPropagation()
-  void run(saveAll)
+  if (editingTitle.value) void finishTitleEdit(true, true)
+  else void run(saveAll, 'save')
 }
 
 onMounted(() => {
@@ -706,7 +748,7 @@ function keyboardResize(event: KeyboardEvent, column: number) {
         </span>
         <span class="username" :title="user.username">{{ user.username }}</span>
         <button type="button" class="button" @click="settingsOpen = true">设置</button>
-        <button type="button" class="button" :disabled="busy || uploading" @click="signOut">退出登录</button>
+        <button type="button" class="button" :disabled="!!busy || uploading" @click="signOut">退出登录</button>
       </div>
     </header>
 
@@ -716,13 +758,13 @@ function keyboardResize(event: KeyboardEvent, column: number) {
     </div>
     <div v-if="error" class="workspace-error" role="alert">
       {{ error }}
-      <button v-if="needsIndexRepair" class="button" :disabled="busy" @click="repairIndex">重建索引</button>
-      <button v-else-if="!initialized" class="button" :disabled="busy" @click="init">重试</button>
+      <button v-if="needsIndexRepair" class="button" :disabled="!!busy" @click="repairIndex">重建索引</button>
+      <button v-else-if="!initialized" class="button" :disabled="!!busy" @click="init">重试</button>
       <button v-else class="icon-button" aria-label="关闭提示" @click="error = ''">×</button>
     </div>
 
     <div class="panels" :style="{ '--left-width': widths[0] + 'px', '--list-width': widths[1] + 'px' }">
-      <aside class="sidebar panel" aria-label="笔记本" :inert="busy || uploading">
+      <aside class="sidebar panel" aria-label="笔记本" :inert="!!busy || uploading">
         <div class="sidebar-top">
           <button type="button" class="button primary new-note" :disabled="!bookOptions.length" @click="newNote">
             <span aria-hidden="true">+</span> 新建笔记
@@ -753,7 +795,7 @@ function keyboardResize(event: KeyboardEvent, column: number) {
         @pointerdown="startResize($event, 0)" @pointermove="resize" @lostpointercapture="storeWidths"
         @keydown="keyboardResize($event, 0)"></div>
 
-      <section class="notes-panel panel" aria-label="笔记列表" :inert="busy || uploading">
+      <section class="notes-panel panel" aria-label="笔记列表" :inert="!!busy || uploading">
         <header class="notes-heading">
           <button class="button mobile-back" type="button" @click="pane = 'tree'">‹ 笔记本</button>
           <h2 :title="searchQuery || scopeTitle">{{ searchQuery ? '搜索结果' : scopeTitle }}</h2>
@@ -818,24 +860,29 @@ function keyboardResize(event: KeyboardEvent, column: number) {
         @keydown="keyboardResize($event, 1)"></div>
 
       <section class="editor-panel panel" aria-label="正文编辑区">
-        <header v-if="note" class="editor-header" :inert="busy || uploading">
+        <header v-if="note" class="editor-header" :inert="!!busy || uploading">
           <button class="button mobile-back" type="button" @click="pane = 'list'">‹ 笔记</button>
           <div class="editor-title">
             <div class="editor-location" :title="noteBookLabel">{{ noteBookLabel }}</div>
-            <h1>{{ note.title }}</h1>
+            <h1>
+              <input v-if="editingTitle" ref="titleInput" v-model="titleDraft" class="title-input" aria-label="笔记标题"
+                @keydown="titleKeydown" @blur="finishTitleEdit(true)">
+              <button v-else ref="titleButton" class="title-button" type="button" :title="'重命名：' + note.title"
+                @click="editTitle">{{ note.title }}</button>
+            </h1>
           </div>
           <div class="editor-actions">
             <button v-if="saveState === 'conflict'" class="button" type="button" @click="transition(() => openNote(note!.id))">重新载入</button>
             <button v-if="saveState === 'conflict' && dirty" class="button primary" type="button" @click="keepDraft">另存为新笔记</button>
             <button v-else class="button primary" type="button" title="Ctrl+S / ⌘S"
               :disabled="!ready || !dirty || saveState === 'saving' || uploading"
-              @click="run(saveAll)">{{ saveState === 'failed' ? '重试保存' : '保存' }}</button>
+              @click="run(saveAll, 'save')">{{ saveState === 'failed' ? '重试保存' : '保存' }}</button>
             <button class="icon-button favorite-toggle" type="button" :aria-pressed="note.favorite"
               :aria-label="note.favorite ? '取消收藏' : '收藏笔记'" @click="toggleFavorite(note)">{{ note.favorite ? '★' : '☆' }}</button>
             <button class="icon-button" type="button" aria-label="笔记操作" @click="manageNote(note)">⋯</button>
           </div>
         </header>
-        <div v-if="note" class="editor-body" :inert="busy">
+        <div v-if="note" class="editor-body" :inert="busy === 'command'">
           <MarkdownEditor :key="editorKey" ref="editor" :content="note.content" :relative-path="note.relative_path"
             @ready="editorReady" @change="onEditorChange" @uploading="onUpload" @upload-error="reportError" />
         </div>
@@ -874,7 +921,7 @@ function keyboardResize(event: KeyboardEvent, column: number) {
         </div>
       </form>
     </DialogShell>
-    <DialogShell v-else-if="menu" key="actions" :title="menu.title" @close="menu = null">
+    <DialogShell v-else-if="menu" key="actions" :title="menu.title" dismiss-on-backdrop @close="menu = null">
       <div class="command-options">
         <button v-for="action in menu.options" :key="action.label" class="button"
           :class="{ danger: action.danger }" @click="action.run">{{ action.label }}</button>

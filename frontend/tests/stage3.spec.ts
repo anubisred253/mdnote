@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
 const source = (page: Page) => page.locator('.note-editor .vditor-ir [contenteditable="true"]').first()
 const status = (page: Page) => page.locator('.save-indicator')
 
-async function login(page: Page) {
-  const bootstrap = await page.request.get('/api/session')
+async function login(request: APIRequestContext) {
+  const bootstrap = await request.get('/api/session')
   const { csrf_token } = await bootstrap.json()
-  const result = await page.request.post('/api/session', {
+  const result = await request.post('/api/session', {
     headers: { 'X-CSRF-Token': csrf_token },
     data: { username: process.env.MDNOTE_E2E_USER, password: process.env.MDNOTE_E2E_PASSWORD },
   })
@@ -15,8 +15,15 @@ async function login(page: Page) {
   return { 'X-CSRF-Token': (await result.json()).csrf_token as string }
 }
 
+let headers: Awaited<ReturnType<typeof login>>
+let session: Awaited<ReturnType<APIRequestContext['storageState']>>
+test.beforeAll(async ({ request }) => {
+  headers = await login(request)
+  session = await request.storageState()
+})
+
 async function sample(page: Page, label: string, content = '') {
-  const headers = await login(page)
+  await page.context().setStorageState(session)
   async function notebook(name: string, parent_id?: string) {
     const result = await page.request.post('/api/notebooks', { headers, data: { name, parent_id } })
     expect(result.status()).toBe(201)
@@ -41,6 +48,88 @@ async function type(page: Page, text: string) {
   await page.keyboard.press('Control+End')
   await page.keyboard.insertText(text)
 }
+
+test('renames the open note in place and preserves pending Markdown edits', async ({ page }) => {
+  const { id } = await sample(page, '直接改名', '原始正文。')
+  const title = page.locator('.editor-title')
+  const edit = title.getByRole('textbox', { name: '笔记标题' })
+
+  await type(page, '尚未保存的修改。')
+  await title.getByRole('button', { name: '直接改名正文' }).click()
+  await edit.fill('更新后的名称')
+  await edit.press('Enter')
+  await expect(title.getByRole('heading', { name: '更新后的名称' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '打开笔记 更新后的名称' })).toBeVisible()
+  await expect(source(page)).toContainText('尚未保存的修改。')
+
+  await title.getByRole('button', { name: '更新后的名称' }).click()
+  await edit.fill('取消的名称')
+  await edit.press('Escape')
+  await expect(title.getByRole('button', { name: '更新后的名称' })).toBeFocused()
+  await title.getByRole('button', { name: '更新后的名称' }).click()
+  await edit.fill('失焦保存的名称')
+  await title.locator('.editor-location').click()
+  await expect(title.getByRole('heading', { name: '失焦保存的名称' })).toBeVisible()
+  const saved = (await (await page.request.get('/api/notes/' + id)).json()).note
+  expect(saved.relative_path).toMatch(/失焦保存的名称\.md$/)
+  expect(saved.content).toContain('尚未保存的修改。')
+})
+
+test('dismisses notebook and note action menus from the backdrop', async ({ page }) => {
+  await sample(page, '菜单关闭')
+  const dialog = page.getByRole('dialog')
+  for (const name of ['菜单关闭 的笔记本操作', '笔记操作']) {
+    await page.getByRole('button', { name, exact: true }).click()
+    await expect(dialog).toBeVisible()
+    await dialog.click({ position: { x: 4, y: 4 } })
+    await expect(dialog).toBeVisible()
+    await page.mouse.click(10, 10)
+    await expect(dialog).toHaveCount(0)
+  }
+})
+
+test('keeps the editor caret through a slow shortcut save', async ({ page }) => {
+  const { id } = await sample(page, '快捷键焦点', '左右')
+  let release = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/notes/' + id + '/content', async route => {
+    await gate
+    await route.continue()
+  })
+
+  try {
+    await source(page).click()
+    await source(page).locator('p').first().evaluate(paragraph => {
+      window.getSelection()!.collapse(paragraph.firstChild!, 1)
+    })
+    await page.keyboard.insertText('初稿')
+    await expect(source(page)).toContainText('左初稿右')
+    await page.keyboard.press('Control+s')
+    await expect(status(page)).toHaveText('保存中')
+    await expect(source(page)).toBeFocused()
+    await page.keyboard.insertText('续写')
+    await expect(source(page)).toContainText('左初稿续写右')
+  } finally {
+    release()
+  }
+
+  await expect(status(page)).toHaveText('已保存')
+  await expect(source(page)).toBeFocused()
+  await page.keyboard.insertText('继续')
+  await expect(source(page)).toContainText('左初稿续写继续右')
+  await expect(status(page)).toHaveText('已保存')
+})
+
+test('distinguishes code blocks from the editing surface in both themes', async ({ page }) => {
+  await sample(page, '代码块配色', '正文\n\n```javascript\nconst answer = 42\n```\n')
+  const block = source(page).locator('pre:visible > code').first()
+  await expect(block).toBeVisible()
+  await expect(block).toHaveCSS('background-color', 'rgb(240, 243, 246)')
+  await page.getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('combobox', { name: '主题' }).selectOption('dark')
+  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(block).toHaveCSS('background-color', 'rgb(36, 47, 57)')
+})
 
 test('debounces saves, serializes edits made during an in-flight request and commits sustained typing', async ({ page }) => {
   const { id } = await sample(page, '自动保存')
@@ -103,7 +192,7 @@ test('retries network failures on demand and saves a conflicted draft as a new n
 
   const other = await browser.newPage({ baseURL: new URL(url).origin })
   try {
-    await login(other)
+    await login(other.request)
     await other.goto(url)
     await type(other, '另一端的新正文。')
     await expect(other.locator('.editor-footer')).toContainText('修订 3')

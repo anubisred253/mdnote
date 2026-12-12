@@ -174,7 +174,7 @@ onMounted(() => {
       theme: { current: darkTheme.value ? 'dark' : 'light' },
       math: { engine: 'KaTeX' },
       render: { media: { enable: false } },
-      hljs: { renderMenu: enableCodeCopy },
+      hljs: { style: darkTheme.value ? 'github-dark' : 'github', renderMenu: enableCodeCopy },
     },
     after: () => {
       if (!editor) { instance.destroy(); return }
@@ -189,7 +189,8 @@ onMounted(() => {
 })
 
 function applyTheme() {
-  editor?.setTheme(darkTheme.value ? 'dark' : 'classic', darkTheme.value ? 'dark' : 'light')
+  const dark = darkTheme.value
+  editor?.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light', dark ? 'github-dark' : 'github')
 }
 watch(darkTheme, () => { if (baseline !== undefined) applyTheme() })
 
