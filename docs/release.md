@@ -27,10 +27,10 @@ curl -fsSL https://github.com/anubisred253/mdnote/releases/latest/download/mdnot
 把同一版本的部署包、镜像 TAR 和镜像的 `.sha256` 文件传到目标主机。解压部署包，把镜像文件放在同一个目录，再运行以下命令。脚本会选择适合本机的 TAR。将 `install` 换为 `upgrade` 即可升级已有项目。
 
 ```sh
-sudo sh scripts/mdnote.sh install /opt/mdnote ghcr.io/anubisred253/mdnote:0.2.5 /path/to/images
+sudo sh scripts/mdnote.sh install /opt/mdnote ghcr.io/anubisred253/mdnote:0.2.6 /path/to/images
 ```
 
-镜像目录中的文件名应保留发布包原名，例如 `mdnote-0.2.5-linux-arm64.tar`。最后一个参数也可以直接填某个 TAR 文件路径。使用本地构建的镜像时，镜像标签填写导出时用的实际标签，例如 `mdnote:0.2.5`。
+镜像目录中的文件名应保留发布包原名，例如 `mdnote-0.2.6-linux-arm64.tar`。最后一个参数也可以直接填某个 TAR 文件路径。使用本地构建的镜像时，镜像标签填写导出时用的实际标签，例如 `mdnote:0.2.6`。
 
 ## 备份、恢复与回退
 
@@ -61,7 +61,7 @@ sudo sh /path/to/mdnote-deploy/scripts/restore.sh /opt/mdnote/backups/mdnote-202
 在已有本地镜像的情况下，可单独生成部署包与离线镜像归档。
 
 ```sh
-sh scripts/release-assets.sh 0.2.5 mdnote:0.2.5 dist/releases/v0.2.5
+sh scripts/release-assets.sh 0.2.6 mdnote:0.2.6 dist/releases/v0.2.6
 ```
 
 相关 Docker 命令见 [镜像导出文档](https://docs.docker.com/reference/cli/docker/image/save/)。

@@ -6,7 +6,9 @@ test('encrypts a diary and its images, relocks across navigation, and exports on
   const secret = '隐秘长日志标记'
   await page.goto('/')
   await page.getByLabel('账户名').fill(process.env.MDNOTE_E2E_USER!)
-  await page.getByLabel('密码').fill(process.env.MDNOTE_E2E_PASSWORD!)
+  const loginPassword = page.getByLabel('密码', { exact: true })
+  await expect(loginPassword).toHaveAttribute('autocomplete', 'current-password')
+  await loginPassword.fill(process.env.MDNOTE_E2E_PASSWORD!)
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await expect(page.getByRole('button', { name: '退出登录' })).toBeVisible()
 
@@ -67,6 +69,9 @@ test('encrypts a diary and its images, relocks across navigation, and exports on
   expect(bulk.headers()['x-mdnote-skipped-encrypted']).toBe('1')
 
   await unlockButton.click()
+  await expect(dialog.locator('form')).toHaveAttribute('autocomplete', 'off')
+  await expect(dialog.getByLabel('笔记密码')).toHaveAttribute('autocomplete', 'new-password')
+  await expect(dialog.getByLabel('笔记密码')).toHaveValue('')
   await dialog.getByLabel('笔记密码').fill('this password is incorrect')
   await dialog.getByRole('button', { name: '解锁笔记' }).click()
   await expect(dialog.getByRole('alert')).toHaveText('笔记密码有误。')

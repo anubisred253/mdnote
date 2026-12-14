@@ -23,11 +23,12 @@ function submit() {
 
 <template>
   <DialogShell :title="titles[mode]" @close="!busy && emit('close')">
-    <form class="command-form" @submit.prevent="submit">
+    <form class="command-form" autocomplete="off" @submit.prevent="submit">
       <p v-if="mode === 'enable'">正文和附件将加密。请保存好密码，忘记后无法恢复内容。密码至少 6 个字符。</p>
       <p v-if="mode === 'disable'">请输入当前密码。取消后，正文和附件会恢复为普通文件。</p>
       <label>笔记密码
-        <input v-model="password" type="password" :autocomplete="mode === 'enable' ? 'new-password' : 'current-password'"
+        <!-- Keep the site's saved login password out of the note password dialog. -->
+        <input v-model="password" type="password" autocomplete="new-password"
           :disabled="busy" required autofocus>
       </label>
       <label v-if="mode === 'enable'">确认密码
