@@ -1,6 +1,6 @@
 services:
   mdnote:
-    image: ${MDNOTE_IMAGE:-mdnote:0.2.6}
+    image: ${MDNOTE_IMAGE:-mdnote:0.2.7}
     pull_policy: never
     init: true
     user: "${MDNOTE_UID:-10001}:${MDNOTE_GID:-10001}"
