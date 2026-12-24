@@ -336,6 +336,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .editor-footer { min-height: 29px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); color: var(--muted); padding: 0 14px; font-size: .82rem; }
 .editor-empty { min-height: 0; flex: 1; display: grid; align-content: center; justify-items: center; color: var(--muted); }
 .editor-empty h2 { font-size: 16px; font-weight: 550; }
+.locked-note { overflow: auto; padding: 20px; align-content: safe center; color: var(--ink); }
+.unlock-form { width: min(100%, 300px); grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.unlock-form h2, .unlock-form p { margin: 0; text-align: center; }
+.unlock-form input, .unlock-form .button { min-height: 40px; }
 .paper-mark { width: 30px; height: 36px; border: 1px solid #a8bdb0; border-radius: 4px; display: grid; align-content: center; gap: 4px; padding: 6px; }
 .paper-mark i { height: 1px; background: #a8bdb0; }
 

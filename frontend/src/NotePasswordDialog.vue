@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import DialogShell from './DialogShell.vue'
 
-const props = defineProps<{ mode: 'enable' | 'unlock' | 'disable'; busy: boolean; error: string }>()
+const props = defineProps<{ mode: 'enable' | 'disable'; busy: boolean; error: string }>()
 const emit = defineEmits<{ close: []; submit: [password: string, confirmation: string] }>()
 const password = ref('')
 const confirmation = ref('')
@@ -11,7 +11,7 @@ const mismatch = computed(() => props.mode === 'enable' && confirmation.value !=
 const valid = computed(() => password.value !== '' && (props.mode !== 'enable' ||
   ([...password.value].length >= 6 && new TextEncoder().encode(password.value).length <= 1024 &&
     password.value === confirmation.value)))
-const titles = { enable: '加密笔记', unlock: '解锁笔记', disable: '取消加密' }
+const titles = { enable: '加密笔记', disable: '取消加密' }
 
 function submit() {
   if (props.busy || !valid.value) return

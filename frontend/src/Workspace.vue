@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api, ApiError, errorMessage, type Note, type NoteSummary, type Notebook, type Scope, type Sort, type TrashEntry, type User } from './api'
 import DialogShell from './DialogShell.vue'
 import ChangePasswordDialog from './ChangePasswordDialog.vue'
@@ -42,7 +42,9 @@ const trashItems = ref<TrashEntry[]>([])
 const note = shallowRef<Note | null>(null)
 const protection = shallowRef<{ noteId: string; unlock: string }>()
 const unlockExpired = ref(false)
-const passwordDialog = shallowRef<{ id: string; mode: 'enable' | 'unlock' | 'disable' } | null>(null)
+const unlockInput = ref<HTMLInputElement>()
+const unlockError = ref('')
+const passwordDialog = shallowRef<{ id: string; mode: 'enable' | 'disable' } | null>(null)
 const passwordError = ref('')
 const editor = ref<InstanceType<typeof MarkdownEditor>>()
 const editorKey = ref(0)
@@ -101,7 +103,8 @@ const scopeTitle = computed(() => currentBook.value?.name ??
 const showTrash = computed(() => scope.value.kind === 'trash' && !searchQuery.value)
 const noteBookLabel = computed(() => flat.value.find(({ book }) => book.id === note.value?.notebook_id)?.label)
 const visibleNotes = computed(() => searchQuery.value ? searchResults.value : notes.value)
-const noteLocked = computed(() => note.value?.encrypted && !protection.value)
+const noteLocked = computed(() => note.value?.encrypted && (!protection.value || unlockExpired.value))
+watch(unlockInput, input => input?.focus({ preventScroll: true }), { flush: 'post' })
 const searchLocation = computed(() => new Map(searchResults.value.map(result =>
   [result.id, result.notebook_path.replace(/^notebooks\//, '').split('/').join(' / ')])))
 const saveLabel = computed(() => {
@@ -128,6 +131,7 @@ function writeRoute() {
 function selectEditor(selected: Note | null, focus = false) {
   closeUnlock()
   unlockExpired.value = false
+  unlockError.value = ''
   passwordDialog.value = null
   resetSaveClock()
   editingTitle.value = false
@@ -419,6 +423,7 @@ function searchLibrary() {
 }
 
 function showNoteList() {
+  if (unlockInput.value) unlockInput.value.value = ''
   if (protection.value) {
     transition(async () => {
       lockCurrentNote()
@@ -613,7 +618,37 @@ function manageNote(row: NoteSummary) {
   }
 }
 
-function askPassword(id: string, mode: 'enable' | 'unlock' | 'disable') {
+function unlockNote() {
+  const current = note.value
+  const input = unlockInput.value
+  if (!current || !noteLocked.value || busy.value || !input?.value) return
+  const password = input.value
+  input.value = ''
+  unlockError.value = ''
+  void run(async () => {
+    try {
+      const result = await api.unlockNote(current.id, password)
+      if (closed || unlockInput.value !== input) {
+        void api.closeUnlock(current.id, result.unlock).catch(() => {})
+        return
+      }
+      if (hasDraft()) {
+        closeUnlock()
+        saveState.value = current.revision === result.note.revision ? 'idle' : 'conflict'
+      } else {
+        selectEditor(result.note, true)
+      }
+      protection.value = { noteId: current.id, unlock: result.unlock }
+      unlockExpired.value = false
+    } catch (cause) {
+      if (cause instanceof ApiError && [401, 403, 423].includes(cause.status)) throw cause
+      unlockError.value = errorMessage(cause)
+      input.focus()
+    }
+  })
+}
+
+function askPassword(id: string, mode: 'enable' | 'disable') {
   passwordError.value = ''
   passwordDialog.value = { id, mode }
 }
@@ -624,22 +659,6 @@ function submitPassword(password: string, confirmation: string) {
   passwordError.value = ''
   void run(async () => {
     try {
-      if (dialog.mode === 'unlock') {
-        const result = await api.unlockNote(dialog.id, password)
-        const current = note.value!
-        if (hasDraft()) {
-          closeUnlock()
-          protection.value = { noteId: dialog.id, unlock: result.unlock }
-          saveState.value = current.revision === result.note.revision ? 'idle' : 'conflict'
-        } else {
-          selectEditor(result.note, true)
-          protection.value = { noteId: dialog.id, unlock: result.unlock }
-        }
-        unlockExpired.value = false
-        passwordDialog.value = null
-        return
-      }
-
       await saveAll()
       const current = note.value!
       const updated = dialog.mode === 'enable'
@@ -1056,8 +1075,6 @@ function keyboardResize(event: KeyboardEvent, column: number) {
             </h1>
           </div>
           <div class="editor-actions">
-            <button v-if="note.encrypted && protection && unlockExpired" class="button" type="button"
-              @click="askPassword(note.id, 'unlock')">解锁笔记</button>
             <button v-if="saveState === 'conflict'" class="button" type="button" @click="transition(() => openNote(note!.id))">重新载入</button>
             <button v-if="saveState === 'conflict' && dirty && !note.encrypted" class="button primary" type="button" @click="keepDraft">另存为新笔记</button>
             <button v-else class="button primary" type="button" title="Ctrl+S / ⌘S"
@@ -1068,16 +1085,22 @@ function keyboardResize(event: KeyboardEvent, column: number) {
             <button class="icon-button" type="button" aria-label="笔记操作" @click="manageNote(note)">⋯</button>
           </div>
         </header>
-        <div v-if="note && noteLocked" class="editor-empty">
-          <h2>这篇笔记已加密</h2>
-          <button type="button" class="button primary" @click="askPassword(note.id, 'unlock')">解锁笔记</button>
+        <div v-if="note && noteLocked" :key="'unlock-' + editorKey" class="editor-empty locked-note">
+          <form class="command-form unlock-form" autocomplete="off" @submit.prevent="unlockNote">
+            <h2>{{ unlockExpired ? '解锁已过期' : '这篇笔记已加密' }}</h2>
+            <input ref="unlockInput" type="password" aria-label="笔记密码" placeholder="请输入笔记密码"
+              autocomplete="new-password" :readonly="!!busy" required>
+            <p v-if="unlockError" class="message error" role="alert">{{ unlockError }}</p>
+            <button type="submit" class="button primary" :disabled="!!busy">解锁笔记</button>
+          </form>
         </div>
-        <div v-else-if="note" class="editor-body" :inert="busy === 'command'">
+        <!-- Keep an unsaved draft mounted while renewing an expired unlock. -->
+        <div v-if="note && (!noteLocked || protection)" v-show="!noteLocked" class="editor-body" :inert="busy === 'command'">
           <MarkdownEditor :key="editorKey" ref="editor" :content="note.content ?? ''" :relative-path="note.relative_path"
             :protection="protection"
             @ready="editorReady" @change="onEditorChange" @uploading="onUpload" @upload-error="reportError" />
         </div>
-        <div v-else class="editor-empty">
+        <div v-else-if="!note" class="editor-empty">
           <span class="paper-mark" aria-hidden="true"><i></i><i></i><i></i></span>
           <h2>{{ initialized ? '选择一篇笔记' : '正在读取笔记库…' }}</h2>
           <button v-if="initialized" type="button" class="button quiet mobile-back" @click="pane = 'list'">返回笔记列表</button>
